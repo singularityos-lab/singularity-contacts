@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 
 namespace Singularity.Apps.Contacts {
 
@@ -24,7 +24,7 @@ namespace Singularity.Apps.Contacts {
             return togethers[book_id];
         }
 
-        public void share_live (AddressBook book, bool view_only, Gtk.Widget anchor) {
+        public void share_live (AddressBook book, bool view_only, Sit.Widget anchor) {
             var t = BookTogether.host (book, view_only);
             Singularity.Collab.Client.pick (anchor, true, (person) => {
                 t.session.share_with.begin (person, t.read_only, (obj, res) => {
@@ -47,7 +47,7 @@ namespace Singularity.Apps.Contacts {
             });
         }
 
-        public void invite_together (BookTogether t, Gtk.Widget anchor) {
+        public void invite_together (BookTogether t, Sit.Widget anchor) {
             Singularity.Collab.Client.pick (anchor, true, (person) => {
                 t.session.share_with.begin (person, t.read_only, (obj, res) => {
                     try {
@@ -275,11 +275,11 @@ namespace Singularity.Apps.Contacts {
         public async void restore_model (Variant model) throws Error {
         }
 
-        public string window_kind (Gtk.Window w) {
+        public string window_kind (Sit.Window w) {
             return (w is ContactsWindow) ? "contacts" : "";
         }
 
-        public Variant save_window (Gtk.Window w) {
+        public Variant save_window (Sit.Window w) {
             return ((ContactsWindow) w).save_migration ();
         }
 
@@ -293,7 +293,7 @@ namespace Singularity.Apps.Contacts {
             return found;
         }
 
-        public async Gtk.Window? rebuild_window (string kind, Variant data) throws Error {
+        public async Sit.Window? rebuild_window (string kind, Variant data) throws Error {
             if (kind != "contacts") return null;
             while (!library.started) {
                 ulong id = library.changed.connect (() => rebuild_window.callback ());

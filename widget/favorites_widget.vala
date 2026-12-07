@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity;
 using Singularity.Apps.Contacts;
 
@@ -17,7 +17,7 @@ namespace SingularityContactsWidget {
             }
         }
 
-        public Gtk.Widget create_instance (string instance_id, WidgetSize size, Variant? config) {
+        public Sit.Widget create_instance (string instance_id, WidgetSize size, Variant? config) {
             return new FavoritesInstance (size);
         }
     }

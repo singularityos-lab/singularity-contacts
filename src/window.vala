@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Contacts {
@@ -950,7 +950,7 @@ namespace Singularity.Apps.Contacts {
                 foreach (var c in items) sb.append (VCard.serialize (c));
                 yield file.replace_contents_async (sb.str.data, null, false, FileCreateFlags.REPLACE_DESTINATION, null, null);
             } catch (Error e) {
-                if (!(e is Gtk.DialogError)) show_error (_("Could Not Save"), e.message);
+                if (!(e is Sit.DialogError)) show_error (_("Could Not Save"), e.message);
             }
         }
 

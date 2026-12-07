@@ -1,11 +1,11 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Contacts {
 
     public class Editor : Box {
         private Contact contact;
-        private unowned Gtk.Window parent_window;
+        private unowned Sit.Window parent_window;
         private Library library;
         private ContactAvatar avatar;
         private EntryRow given;
@@ -183,7 +183,7 @@ namespace Singularity.Apps.Contacts {
             }
         }
 
-        public Editor (Gtk.Window parent, Contact contact, Library library) {
+        public Editor (Sit.Window parent, Contact contact, Library library) {
             Object (orientation: Orientation.VERTICAL, spacing: 18);
             this.parent_window = parent;
             this.contact = contact;
