@@ -1,0 +1,214 @@
+package contacts
+
+import std.text
+import sit.gtk
+import singularity
+import texts
+
+struct editor {
+    root gtk.Box
+    given gtk.Entry
+    family gtk.Entry
+    nickname gtk.Entry
+    org gtk.Entry
+    title gtk.Entry
+    phones gtk.ListBox
+    emails gtk.ListBox
+    note gtk.TextView
+}
+
+fn fieldRow(
+    group singularity.PreferencesGroup,
+    title String,
+    value String
+) gtk.Entry {
+    const row = singularity.NewEntryRow(title, value)
+    group.AddRow(row.Row)
+    gtk.EntryFrom(row.Entry.Pointer(), false)
+}
+
+fn listRows(
+    title String,
+    values texts.List,
+    emitter singularity.Emitter,
+    removeKind u64
+) gtk.ListBox {
+    const list = gtk.NewListBox()
+    list.AddCssClass("preferences-list")
+    list.SetSelectionMode(.None)
+    var index = 0
+    while index < values.Len() {
+        const row = singularity.NewEntryRow(title, values.At(index))
+        row.AddSuffix(
+            flatIcon(
+                "user-trash-symbolic",
+                "Remove",
+                emitter.Handler(message(removeKind, index))
+            )
+        )
+        list.Append(row.Row)
+        index += 1
+    }
+    list
+}
+
+fn addButton(title String, $handler fn() void) gtk.Button {
+    const button = gtk.NewButtonWithLabel(title)
+    button.AddCssClass("contacts-add-field")
+    button.SetHalign(.Start)
+    discard button.ConnectClicked($handler)
+    button
+}
+
+fn sectionTitle(title String) gtk.Label {
+    const heading = label(title, "contacts-section")
+    heading.SetXalign(0.0)
+    heading
+}
+
+fn newEditor(item Contact, emitter singularity.Emitter) editor {
+    const root = gtk.NewBox(.Vertical, 18)
+    root.AddCssClass("contacts-editor")
+    root.SetMarginTop(64)
+    root.SetMarginBottom(32)
+    root.SetMarginStart(24)
+    root.SetMarginEnd(24)
+    const names = singularity.NewPreferencesGroup("Name")
+    const given = fieldRow(names, "First Name", item.given)
+    const family = fieldRow(names, "Last Name", item.family)
+    const nickname = fieldRow(names, "Nickname", item.nickname)
+    root.Append(names.Root)
+    const work = singularity.NewPreferencesGroup("Work")
+    const org = fieldRow(work, "Company", item.org)
+    const title = fieldRow(work, "Job Title", item.title)
+    root.Append(work.Root)
+    root.Append(sectionTitle("Phone"))
+    const phones = listRows("Phone", item.phones, emitter, removePhone())
+    root.Append(phones)
+    root.Append(addButton("Add Phone", emitter.Handler(message(addPhone(), 0))))
+    root.Append(sectionTitle("Email"))
+    const emails = listRows("Email", item.emails, emitter, removeEmail())
+    root.Append(emails)
+    root.Append(addButton("Add Email", emitter.Handler(message(addEmail(), 0))))
+    root.Append(sectionTitle("Notes"))
+    const note = gtk.NewTextView()
+    note.AddCssClass("contacts-note-edit")
+    note.SetWrapMode(.WordChar)
+    note.SetSizeRequest(-1, 96)
+    note.GetBuffer().SetText(item.note, -1)
+    root.Append(note)
+    editor {
+        root = root
+        given = given
+        family = family
+        nickname = nickname
+        org = org
+        title = title
+        phones = phones
+        emails = emails
+        note = note
+    }
+}
+
+fn rowText(list gtk.ListBox, position i32) String {
+    match list.GetRowAtIndex(position) {
+        Some(row): {
+            return firstChildText(row)
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn firstChildText(row gtk.ListBoxRow) String {
+    match row.GetFirstChild() {
+        Some(main): {
+            return labelsText(main)
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn labelsText(main gtk.Widget) String {
+    match main.GetFirstChild() {
+        Some(labels): {
+            return headingText(labels)
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn headingText(labels gtk.Widget) String {
+    match labels.GetFirstChild() {
+        Some(heading): {
+            return entryText(heading)
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn entryText(heading gtk.Widget) String {
+    match heading.GetNextSibling() {
+        Some(field): {
+            return gtk.EditableFrom(field.Pointer(), false).GetText()
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn listTexts(list gtk.ListBox, count i32) texts.List {
+    var out = texts.NewList()
+    var index = 0
+    while index < count {
+        out.Append(rowText(list, index))
+        index += 1
+    }
+    out
+}
+
+fn readEditor(form editor, current Contact) Contact {
+    var draft = clone(current)
+    draft.given = texts.Trim(form.given.GetText())
+    draft.family = texts.Trim(form.family.GetText())
+    draft.nickname = texts.Trim(form.nickname.GetText())
+    draft.org = texts.Trim(form.org.GetText())
+    draft.title = texts.Trim(form.title.GetText())
+    draft.phones = listTexts(form.phones, draft.phones.Len())
+    draft.emails = listTexts(form.emails, draft.emails.Len())
+    draft.note = gtk.TextBufferText(form.note.GetBuffer())
+    if draft.given != "" || draft.family != "" {
+        draft.formatted = ""
+    }
+    draft
+}
+
+fn withoutAt(list texts.List, position i32) texts.List {
+    var out = texts.NewList()
+    var index = 0
+    while index < list.Len() {
+        if index != position {
+            out.Append(list.At(index))
+        }
+        index += 1
+    }
+    out
+}
+
+fn isBlank(item Contact) bool {
+    displayName(item) == "" && texts.Trim(item.note) == ""
+}
+
+fn clone(item Contact) Contact {
+    var copy = parseContact(serializeContact(item))
+    copy.file = text.Copy(item.file)
+    copy
+}

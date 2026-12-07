@@ -1,0 +1,187 @@
+package contacts
+
+fn closeWindow() u64 {
+    1
+}
+
+fn newContact() u64 {
+    2
+}
+
+fn importFile() u64 {
+    3
+}
+
+fn importPicked() u64 {
+    4
+}
+
+fn editContact() u64 {
+    5
+}
+
+fn showMore() u64 {
+    6
+}
+
+fn cancelEdit() u64 {
+    7
+}
+
+fn finishEdit() u64 {
+    8
+}
+
+fn searchChanged() u64 {
+    9
+}
+
+fn selectRow() u64 {
+    10
+}
+
+fn showAll() u64 {
+    11
+}
+
+fn showFavorites() u64 {
+    12
+}
+
+fn toggleFavorite() u64 {
+    13
+}
+
+fn askDelete() u64 {
+    14
+}
+
+fn deleteContact() u64 {
+    15
+}
+
+fn exportContact() u64 {
+    16
+}
+
+fn exportPicked() u64 {
+    17
+}
+
+fn exportEverything() u64 {
+    18
+}
+
+fn exportAllPicked() u64 {
+    19
+}
+
+fn findContact() u64 {
+    20
+}
+
+fn toggleSidebar() u64 {
+    21
+}
+
+fn clearSearch() u64 {
+    22
+}
+
+fn addPhone() u64 {
+    23
+}
+
+fn addEmail() u64 {
+    24
+}
+
+fn removePhone() u64 {
+    25
+}
+
+fn removeEmail() u64 {
+    26
+}
+
+fn emailTo() u64 {
+    27
+}
+
+fn callNumber() u64 {
+    28
+}
+
+fn copyPhone() u64 {
+    29
+}
+
+fn copyEmail() u64 {
+    30
+}
+
+fn copyAddress() u64 {
+    31
+}
+
+fn openLink() u64 {
+    32
+}
+
+fn showMap() u64 {
+    33
+}
+
+fn copyCard() u64 {
+    34
+}
+
+
+fn kindScale() u64 {
+    1000000
+}
+
+
+fn message(kind u64, payload i32) u64 {
+    const extra = u64.From(payload) else {
+        return kind * kindScale()
+    }
+    kind * kindScale() + extra
+}
+
+fn kindOfMessage(code u64) u64 {
+    code / kindScale()
+}
+
+fn payloadOf(code u64) i32 {
+    const value = i32.From(code % kindScale()) else {
+        return 0
+    }
+    value
+}
+
+fn keyMessage(value u32, state u32) u64 {
+    const control = (state & 4) != 0
+    if value == 65307 return cancelEdit() * kindScale()
+    if value == 65478 return toggleSidebar() * kindScale()
+    if !control return 0
+    controlKey(value)
+}
+
+fn controlKey(value u32) u64 {
+    if value == 110 return newContact() * kindScale()
+    if value == 102 return findContact() * kindScale()
+    if value == 101 return editContact() * kindScale()
+    if value == 111 return importFile() * kindScale()
+    if value == 100 return toggleFavorite() * kindScale()
+    controlKeyMore(value)
+}
+
+fn controlKeyMore(value u32) u64 {
+    if value == 115 return exportContact() * kindScale()
+    if value == 65535 return askDelete() * kindScale()
+    if value == 113 || value == 119 return closeWindow() * kindScale()
+    if value == 49 return showAll() * kindScale()
+    if value == 50 return showFavorites() * kindScale()
+    0
+}

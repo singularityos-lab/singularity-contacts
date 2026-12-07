@@ -1,0 +1,498 @@
+package contacts
+
+import std.text
+import sit.glib
+import texts
+
+fn escapeValue(value String) String {
+    const slashes = texts.Replace(value, "\\", "\\\\")
+    const lines = texts.Replace(slashes, "\n", "\\n")
+    texts.Replace(texts.Replace(lines, ",", "\\,"), ";", "\\;")
+}
+
+fn unescapeValue(value String) String {
+    var out = ""
+    var index u64 = 0
+    const length = text.ByteLen(value)
+    var start u64 = 0
+    while index < length {
+        const code = texts.ByteAt(value, index)
+        if code == 92 && index + 1 < length {
+            out = out + texts.Slice(value, start, index)
+            const next = texts.ByteAt(value, index + 1)
+            out = out + escapedByte(next)
+            index += 2
+            start = index
+            continue
+        }
+        index += 1
+    }
+    out + texts.Slice(value, start, length)
+}
+
+fn escapedByte(code u64) String {
+    if code == 110 || code == 78 return "\n"
+    texts.FromCode(code)
+}
+
+fn splitEscaped(value String, separator u64) texts.List {
+    var parts = texts.NewList()
+    var index u64 = 0
+    var start u64 = 0
+    const length = text.ByteLen(value)
+    while index < length {
+        const code = texts.ByteAt(value, index)
+        if code == 92 && index + 1 < length {
+            index += 2
+            continue
+        }
+        if code == separator {
+            parts.Append(unescapeValue(texts.Slice(value, start, index)))
+            start = index + 1
+        }
+        index += 1
+    }
+    parts.Append(unescapeValue(texts.Slice(value, start, length)))
+    parts
+}
+
+fn unfold(source String) texts.List {
+    const joined = texts.Replace(source, "\r\n", "\n")
+    const normal = texts.Replace(joined, "\r", "\n")
+    const raw = texts.Split(normal, 10)
+    var lines = texts.NewList()
+    var current = ""
+    var index = 0
+    while index < raw.Len() {
+        const line = raw.At(index)
+        index += 1
+        const first = texts.ByteAt(line, 0)
+        if (first == 32 || first == 9) && current != "" {
+            current = current + texts.Slice(line, 1, text.ByteLen(line))
+            continue
+        }
+        if current != "" {
+            lines.Append($current)
+        }
+        current = line
+    }
+    if current != "" {
+        lines.Append($current)
+    }
+    lines
+}
+
+struct property {
+    name String
+    types String
+    encoding String
+    value String
+}
+
+fn colonOf(line String) u64 {
+    var quoted = false
+    var index u64 = 0
+    const length = text.ByteLen(line)
+    while index < length {
+        const code = texts.ByteAt(line, index)
+        if code == 34 {
+            quoted = !quoted
+        }
+        if code == 58 && !quoted return index
+        index += 1
+    }
+    length
+}
+
+fn upper(value String) String {
+    glib.Utf8Strup(value, -1)
+}
+
+fn lower(value String) String {
+    glib.Utf8Strdown(value, -1)
+}
+
+fn parseProperty(line String) property {
+    const colon = colonOf(line)
+    const length = text.ByteLen(line)
+    const head = texts.Slice(line, 0, colon)
+    var value = ""
+    if colon < length {
+        value = texts.Slice(line, colon + 1, length)
+    }
+    const items = texts.Split(head, 59)
+    var name = upper(items.At(0))
+    const dotted = texts.Cut(name, ".")
+    if dotted.Found {
+        name = text.Copy(dotted.After)
+    }
+    var types = ""
+    var encoding = ""
+    var index = 1
+    while index < items.Len() {
+        const item = items.At(index)
+        index += 1
+        const pair = texts.Cut(item, "=")
+        if !pair.Found {
+            types = joinType(types, item)
+            continue
+        }
+        const key = upper(pair.Before)
+        const plain = texts.Replace(pair.After, "\"", "")
+        if key == "TYPE" {
+            types = joinType(types, plain)
+        }
+        if key == "ENCODING" {
+            encoding = upper(plain)
+        }
+    }
+    property { name = name types = types encoding = encoding value = value }
+}
+
+fn joinType(types String, more String) String {
+    if types == "" return lower(more)
+    types + "," + lower(more)
+}
+
+fn kindOf(types String, fallback String) String {
+    const parts = texts.Split(types, 44)
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.Trim(parts.At(index))
+        index += 1
+        if part == "mobile" || part == "iphone" || part == "cell" return "cell"
+        if part == "work" || part == "home" || part == "fax" return part
+        if part == "pager" || part == "main" || part == "other" return part
+    }
+    text.Copy(fallback)
+}
+
+// Splits text holding any number of vCards into one text per card.
+fn splitCards(source String) texts.List {
+    var cards = texts.NewList()
+    const lines = unfold(source)
+    var current = texts.NewList()
+    var open = false
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        const item = parseProperty(line)
+        if item.name == "BEGIN" && upper(item.value) == "VCARD" {
+            current = texts.NewList()
+            open = true
+        }
+        if open {
+            current.Append(text.Copy(line))
+        }
+        if item.name == "END" && open {
+            cards.Append(texts.Join(current, "\r\n") + "\r\n")
+            open = false
+        }
+    }
+    cards
+}
+
+fn parseContact(card String) Contact {
+    var item = emptyContact()
+    const lines = unfold(card)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if texts.Trim(line) == "" continue
+        applyProperty(&item, parseProperty(line), line)
+    }
+    if item.uid == "" {
+        item.uid = glib.UuidStringRandom()
+    }
+    item
+}
+
+fn applyProperty(&item Contact, entry property, raw String) void {
+    const name = text.Copy(entry.name)
+    if name == "BEGIN" || name == "END" || name == "VERSION" return
+    if name == "PRODID" || name == "REV" return
+    if applyName(&item, entry) return
+    if applyText(&item, entry) return
+    if applyField(&item, entry) return
+    if name == "CATEGORIES" {
+        applyCategories(&item, entry.value)
+        return
+    }
+    if name == "X-SINGULARITY-FAVORITE" {
+        const flag = lower(texts.Trim(entry.value))
+        item.favorite = flag == "1" || flag == "true"
+        return
+    }
+    item.extra.Append(text.Copy(raw))
+}
+
+fn applyName(&item Contact, entry property) bool {
+    if entry.name == "N" {
+        const parts = splitEscaped(entry.value, 59)
+        item.family = partOf(parts, 0)
+        item.given = partOf(parts, 1)
+        item.additional = partOf(parts, 2)
+        item.prefix = partOf(parts, 3)
+        item.suffix = partOf(parts, 4)
+        return true
+    }
+    if entry.name == "FN" {
+        item.formatted = unescapeValue(entry.value)
+        return true
+    }
+    if entry.name == "NICKNAME" {
+        item.nickname = partOf(splitEscaped(entry.value, 44), 0)
+        return true
+    }
+    if entry.name == "UID" {
+        var uid = unescapeValue(entry.value)
+        if text.StartsWith(uid, "urn:uuid:") {
+            uid = texts.Slice(uid, 9, text.ByteLen(uid))
+        }
+        item.uid = uid
+        return true
+    }
+    false
+}
+
+fn partOf(parts texts.List, position i32) String {
+    if position >= parts.Len() return ""
+    parts.At(position)
+}
+
+fn applyText(&item Contact, entry property) bool {
+    if entry.name == "ORG" {
+        item.org = joinedWords(splitEscaped(entry.value, 59), ", ")
+        return true
+    }
+    if entry.name == "TITLE" {
+        item.title = unescapeValue(entry.value)
+        return true
+    }
+    if entry.name == "NOTE" {
+        item.note = unescapeValue(entry.value)
+        return true
+    }
+    if entry.name == "BDAY" {
+        item.birthday = normalizeDate(unescapeValue(entry.value))
+        return true
+    }
+    false
+}
+
+fn applyField(&item Contact, entry property) bool {
+    if entry.name == "TEL" {
+        var number = unescapeValue(entry.value)
+        if text.StartsWith(entry.value, "tel:") {
+            number = texts.Slice(entry.value, 4, text.ByteLen(entry.value))
+        }
+        item.phones.Append($number)
+        item.phoneKinds.Append(kindOf(entry.types, "cell"))
+        return true
+    }
+    if entry.name == "EMAIL" {
+        item.emails.Append(unescapeValue(entry.value))
+        item.emailKinds.Append(kindOf(entry.types, "home"))
+        return true
+    }
+    if entry.name == "URL" {
+        item.urls.Append(unescapeValue(entry.value))
+        return true
+    }
+    if entry.name == "ADR" {
+        const address = addressFrom(entry)
+        if address != "" {
+            item.addresses.Append($address)
+        }
+        return true
+    }
+    false
+}
+
+fn addressFrom(entry property) String {
+    const parts = splitEscaped(entry.value, 59)
+    var street = texts.NewList()
+    street.Append(partOf(parts, 0))
+    street.Append(partOf(parts, 1))
+    street.Append(partOf(parts, 2))
+    var fields = texts.NewList()
+    fields.Append(kindOf(entry.types, "home"))
+    fields.Append(joinedWords(street, "\n"))
+    fields.Append(partOf(parts, 3))
+    fields.Append(partOf(parts, 4))
+    fields.Append(partOf(parts, 5))
+    fields.Append(partOf(parts, 6))
+    const filled = fields.At(1) + fields.At(2) + fields.At(3) +
+        fields.At(4) + fields.At(5)
+    if texts.Trim(filled) == "" return ""
+    texts.Join(fields, unit())
+}
+
+fn applyCategories(&item Contact, value String) void {
+    const parts = splitEscaped(value, 44)
+    var index = 0
+    while index < parts.Len() {
+        const category = texts.Trim(parts.At(index))
+        index += 1
+        if category == "" continue
+        const plain = folded(category)
+        if plain == "starred" || plain == "favorites" {
+            item.favorite = true
+            continue
+        }
+        item.categories.Append($category)
+    }
+}
+
+fn normalizeDate(value String) String {
+    const plain = texts.Trim(value)
+    if text.StartsWith(plain, "--") {
+        const digits = texts.Replace(
+            texts.Slice(plain, 2, text.ByteLen(plain)),
+            "-",
+            ""
+        )
+        if text.ByteLen(digits) != 4 return plain
+        const month = texts.Slice(digits, 0, 2)
+        return "--" + month + "-" + texts.Slice(digits, 2, 4)
+    }
+    const date = text.Copy(texts.Cut(plain, "T").Before)
+    if text.ByteLen(date) == 8 && !text.Contains(date, "-") {
+        return texts.Slice(date, 0, 4) + "-" + texts.Slice(date, 4, 6) + "-" +
+            texts.Slice(date, 6, 8)
+    }
+    date
+}
+
+fn fold(line String) String {
+    const length = text.ByteLen(line)
+    if length <= 75 return line + "\r\n"
+    var out = ""
+    var position u64 = 0
+    var take u64 = 75
+    while position < length {
+        var end = position + take
+        if end > length {
+            end = length
+        }
+        while end < length && end > position &&
+            (texts.ByteAt(line, end) & 192) == 128 {
+            end -= 1
+        }
+        if position > 0 {
+            out = out + " "
+        }
+        out = out + texts.Slice(line, position, end) + "\r\n"
+        position = end
+        take = 74
+    }
+    out
+}
+
+fn typeParameter(kind String) String {
+    if kind == "cell" return "CELL"
+    if kind == "work" return "WORK"
+    if kind == "home" return "HOME"
+    if kind == "fax" return "FAX"
+    if kind == "pager" return "PAGER"
+    if kind == "main" return "MAIN"
+    "OTHER"
+}
+
+fn listAt(list texts.List, position i32, fallback String) String {
+    if position < list.Len() return list.At(position)
+    text.Copy(fallback)
+}
+
+fn serializeContact(item Contact) String {
+    var out = "BEGIN:VCARD\r\nVERSION:3.0\r\n"
+    out = out + fold("UID:" + escapeValue(item.uid))
+    out = out + fold("FN:" + escapeValue(displayName(item)))
+    out = out + fold(
+        "N:" + escapeValue(item.family) + ";" + escapeValue(item.given) + ";" +
+        escapeValue(item.additional) + ";" + escapeValue(item.prefix) +
+        ";" + escapeValue(item.suffix)
+    )
+    out = out + optional("NICKNAME", item.nickname)
+    out = out + optional("ORG", item.org)
+    out = out + optional("TITLE", item.title)
+    out = out + serializeFields(item)
+    if item.birthday != "" {
+        out = out + fold("BDAY:" + item.birthday)
+    }
+    out = out + optional("NOTE", item.note)
+    out = out + serializeCategories(item)
+    var index = 0
+    while index < item.extra.Len() {
+        out = out + fold(item.extra.At(index))
+        index += 1
+    }
+    out + "END:VCARD\r\n"
+}
+
+fn optional(name String, value String) String {
+    if value == "" return ""
+    fold(name + ":" + escapeValue(value))
+}
+
+fn serializeFields(item Contact) String {
+    var out = ""
+    var index = 0
+    while index < item.phones.Len() {
+        const number = texts.Trim(item.phones.At(index))
+        const kind = typeParameter(listAt(item.phoneKinds, index, "cell"))
+        index += 1
+        if number == "" continue
+        out = out + fold("TEL;TYPE=" + kind + ":" + escapeValue(number))
+    }
+    index = 0
+    while index < item.emails.Len() {
+        const address = texts.Trim(item.emails.At(index))
+        const kind = typeParameter(listAt(item.emailKinds, index, "home"))
+        index += 1
+        if address == "" continue
+        out = out + fold(
+            "EMAIL;TYPE=INTERNET," + kind + ":" + escapeValue(address)
+        )
+    }
+    index = 0
+    while index < item.addresses.Len() {
+        out = out + serializeAddress(item.addresses.At(index))
+        index += 1
+    }
+    index = 0
+    while index < item.urls.Len() {
+        const link = texts.Trim(item.urls.At(index))
+        index += 1
+        if link == "" continue
+        out = out + fold("URL:" + escapeValue(link))
+    }
+    out
+}
+
+fn serializeAddress(address String) String {
+    fold(
+        "ADR;TYPE=" + typeParameter(addressPart(address, 0)) + ":;;" +
+        escapeValue(addressPart(address, 1)) + ";" +
+        escapeValue(addressPart(address, 2)) + ";" +
+        escapeValue(addressPart(address, 3)) + ";" +
+        escapeValue(addressPart(address, 4)) + ";" +
+        escapeValue(addressPart(address, 5))
+    )
+}
+
+fn serializeCategories(item Contact) String {
+    var categories = texts.NewList()
+    var index = 0
+    while index < item.categories.Len() {
+        categories.Append(escapeValue(item.categories.At(index)))
+        index += 1
+    }
+    if item.favorite {
+        categories.Append("starred")
+    }
+    if categories.Len() == 0 return ""
+    fold("CATEGORIES:" + texts.Join(categories, ","))
+}

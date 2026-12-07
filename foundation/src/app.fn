@@ -1,0 +1,708 @@
+package contacts
+
+import std.fs
+import std.text
+import sit.gio
+import sit.glib
+import sit.gobject
+import sit.gtk
+import singularity
+import texts
+
+struct eventInfo {
+    code u64
+    path String
+}
+
+struct app {
+    emitter singularity.Emitter
+    window singularity.AppWindow
+    library Library
+    stack gtk.Stack
+    list gtk.ListBox
+    detail gtk.ScrolledWindow
+    search singularity.SearchBubble
+    newBubble gtk.Button
+    editBubble gtk.Button
+    moreBubble gtk.Button
+    cancelBubble gtk.Button
+    doneBubble gtk.Button
+    more singularity.Menu
+    confirm singularity.Menu
+    favoritesOnly bool
+    query String
+    order texts.List
+    current String
+    editing bool
+    draft Contact
+    form editor
+    quit bool
+}
+
+fn listPane(list gtk.ListBox) gtk.Box {
+    const pane = gtk.NewBox(.Vertical, 0)
+    pane.AddCssClass("contacts-list-pane")
+    pane.SetSizeRequest(310, -1)
+    pane.SetHexpand(false)
+    const scroller = gtk.NewScrolledWindow()
+    scroller.SetPolicy(.Never, .Automatic)
+    scroller.SetVexpand(true)
+    scroller.SetChild(list)
+    pane.Append(scroller)
+    pane
+}
+
+fn mainPage(list gtk.ListBox, detail gtk.ScrolledWindow) gtk.Box {
+    const box = gtk.NewBox(.Horizontal, 0)
+    box.AddCssClass("contacts-main")
+    box.Append(listPane(list))
+    box.Append(gtk.NewSeparator(.Vertical))
+    box.Append(detail)
+    box
+}
+
+fn moreMenu(anchor gtk.Button, emitter singularity.Emitter) singularity.Menu {
+    const menu = singularity.NewMenu(anchor)
+    menu.AddItem(
+        "starred-symbolic",
+        "Favorite",
+        emitter.Handler(message(toggleFavorite(), 0))
+    )
+    menu.AddItem(
+        "edit-copy-symbolic",
+        "Copy as Text",
+        emitter.Handler(message(copyCard(), 0))
+    )
+    menu.AddItem(
+        "document-save-symbolic",
+        "Save Contact as vCard…",
+        emitter.Handler(message(exportContact(), 0))
+    )
+    menu.AddSeparator()
+    menu.AddItem(
+        "document-open-symbolic",
+        "Import…",
+        emitter.Handler(message(importFile(), 0))
+    )
+    menu.AddItem(
+        "document-save-as-symbolic",
+        "Export All…",
+        emitter.Handler(message(exportEverything(), 0))
+    )
+    menu.AddSeparator()
+    menu.AddItem(
+        "user-trash-symbolic",
+        "Delete Contact…",
+        emitter.Handler(message(askDelete(), 0))
+    )
+    menu
+}
+
+fn confirmMenu(
+    anchor gtk.Button,
+    emitter singularity.Emitter
+) singularity.Menu {
+    const menu = singularity.NewMenu(anchor)
+    menu.AddItem(
+        "user-trash-symbolic",
+        "Delete This Contact",
+        emitter.Handler(message(deleteContact(), 0))
+    )
+    menu.AddItem(
+        "window-close-symbolic",
+        "Keep It",
+        emitter.Handler(0)
+    )
+    menu
+}
+
+fn newApp(emitter singularity.Emitter) app {
+    const window = singularity.NewAppWindow(
+        "Contacts",
+        1060,
+        720,
+        emitter,
+        message(closeWindow(), 0)
+    )
+    window.SetSidebarWidth(230)
+    window.SetSidebarVisible(true)
+    window.OnKey(emitter, keyMessage)
+    const list = gtk.NewListBox()
+    list.AddCssClass("contacts-list")
+    list.SetSelectionMode(.Single)
+    list.SetHeaderFunc(
+        fn(row gtk.ListBoxRow, before gtk.ListBoxRow) void {
+            const letter = row.GetName()
+            if !before.IsNull() && before.GetName() == letter {
+                row.UnsetHeader()
+                return
+            }
+            row.SetHeader(letterHeader(letter))
+        }
+    )
+    discard list.ConnectRowSelected(
+        fn(row gtk.ListBoxRow) void capture(emitter) {
+            if row.IsNull() return
+            emitter.Emit(message(selectRow(), row.GetIndex()))
+        }
+    )
+    const detail = gtk.NewScrolledWindow()
+    detail.SetPolicy(.Never, .Automatic)
+    detail.SetHexpand(true)
+    detail.SetVexpand(true)
+    detail.AddCssClass("contacts-detail-scroll")
+    const stack = gtk.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    discard stack.AddNamed(welcomePage(emitter), "welcome")
+    discard stack.AddNamed(mainPage(list, detail), "main")
+    window.SetContent(stack)
+    const search = singularity.NewSearchBubble("Search Contacts")
+    discard search.Entry.ConnectSearchChanged(
+        emitter.Handler(message(searchChanged(), 0))
+    )
+    discard search.Entry.ConnectStopSearch(
+        emitter.Handler(message(clearSearch(), 0))
+    )
+    window.AddBubble(search.Root)
+    const added = singularity.NewIconBubble(
+        "list-add-symbolic",
+        "New Contact (Ctrl+N)"
+    )
+    discard added.ConnectClicked(emitter.Handler(message(newContact(), 0)))
+    window.AddBubble(added)
+    const editButton = singularity.NewIconBubble(
+        "document-edit-symbolic",
+        "Edit"
+    )
+    discard editButton.ConnectClicked(
+        emitter.Handler(message(editContact(), 0))
+    )
+    window.AddBubble(editButton)
+    const more = singularity.NewIconBubble("view-more-symbolic", "More")
+    discard more.ConnectClicked(emitter.Handler(message(showMore(), 0)))
+    window.AddBubble(more)
+    const cancel = singularity.NewTextBubble("Cancel")
+    discard cancel.ConnectClicked(emitter.Handler(message(cancelEdit(), 0)))
+    window.AddBubble(cancel)
+    const done = singularity.NewSuggestedBubble("Done")
+    discard done.ConnectClicked(emitter.Handler(message(finishEdit(), 0)))
+    window.AddBubble(done)
+    const menu = moreMenu(more, emitter)
+    const confirm = confirmMenu(more, emitter)
+    app {
+        emitter = emitter
+        window = window
+        library = loadLibrary(contactsDirectory())
+        stack = stack
+        list = list
+        detail = detail
+        search = search
+        newBubble = added
+        editBubble = editButton
+        moreBubble = more
+        cancelBubble = cancel
+        doneBubble = done
+        more = menu
+        confirm = confirm
+        favoritesOnly = false
+        query = ""
+        order = texts.NewList()
+        current = ""
+        editing = false
+        draft = emptyContact()
+        form = newEditor(emptyContact(), emitter)
+        quit = false
+    }
+}
+
+fn currentPosition(state app) i32 {
+    if state.current == "" return -1
+    state.library.Find(state.current)
+}
+
+fn syncBubbles(state app) void {
+    const chosen = currentPosition(state) >= 0
+    state.editBubble.SetVisible(!state.editing && chosen)
+    state.moreBubble.SetVisible(!state.editing)
+    state.doneBubble.SetVisible(state.editing)
+    state.cancelBubble.SetVisible(state.editing)
+    state.search.Root.SetVisible(!state.editing)
+    state.newBubble.SetVisible(!state.editing)
+}
+
+fn rebuildSidebar(state app) void {
+    const navigation = singularity.NewNavigation()
+    navigation.Append(
+        sourceRow(
+            "system-users-symbolic",
+            "All Contacts",
+            state.library.Len(),
+            !state.favoritesOnly,
+            state.emitter.Handler(message(showAll(), 0))
+        )
+    )
+    navigation.Append(
+        sourceRow(
+            "starred-symbolic",
+            "Favorites",
+            state.library.FavoriteCount(),
+            state.favoritesOnly,
+            state.emitter.Handler(message(showFavorites(), 0))
+        )
+    )
+    navigation.Append(singularity.NewSidebarSectionLabel("Address Books"))
+    navigation.Append(
+        sourceRow(
+            "computer-symbolic",
+            "On This Computer",
+            state.library.Len(),
+            false,
+            state.emitter.Handler(message(showAll(), 0))
+        )
+    )
+    state.window.SetSidebar(navigation)
+}
+
+fn rebuildList(&state app) i32 {
+    state.list.RemoveAll()
+    state.order = visibleOrder(state.library, state.favoritesOnly, state.query)
+    var chosen = -1
+    var index = 0
+    while index < state.order.Len() {
+        const position = positionOf(state.order.At(index))
+        const row = listRow(state.library, position)
+        const letter = state.library.letters.At(position)
+        row.SetName(letter)
+        state.list.Append(row)
+        if state.library.files.At(position) == state.current {
+            chosen = index
+        }
+        index += 1
+    }
+    chosen
+}
+
+fn refresh(&state app) void {
+    state.library = loadLibrary(contactsDirectory())
+    rebuildSidebar(state)
+    var page = "main"
+    if state.library.Len() == 0 && !state.editing {
+        page = "welcome"
+    }
+    state.stack.SetVisibleChildName(page)
+    const chosen = rebuildList(&state)
+    if state.editing {
+        syncBubbles(state)
+        return
+    }
+    if chosen >= 0 {
+        selectIndex(state, chosen)
+        showCurrent(state)
+        return
+    }
+    state.current = ""
+    if state.order.Len() > 0 {
+        state.current = state.library.files.At(positionOf(state.order.At(0)))
+        selectIndex(state, 0)
+    }
+    showCurrent(state)
+}
+
+fn selectIndex(state app, index i32) void {
+    match state.list.GetRowAtIndex(index) {
+        Some(row): state.list.SelectRow(row)
+        None: {}
+    }
+}
+
+fn showCurrent(state app) void {
+    syncBubbles(state)
+    const position = currentPosition(state)
+    if position >= 0 {
+        state.detail.SetChild(
+            contactDetail(state.library, position, state.emitter)
+        )
+        return
+    }
+    if state.query != "" {
+        state.detail.SetChild(noResults(state.emitter))
+        return
+    }
+    if state.favoritesOnly {
+        state.detail.SetChild(noFavorites(state.emitter))
+        return
+    }
+    state.detail.SetChild(noSelection(state.emitter))
+}
+
+fn startEditing(&state app, $item Contact) void {
+    state.editing = true
+    state.draft = item
+    showEditor(&state)
+}
+
+fn showEditor(&state app) void {
+    const form = newEditor(state.draft, state.emitter)
+    state.detail.SetChild(singularity.NewClamp(form.root, 560))
+    state.form = form
+    state.stack.SetVisibleChildName("main")
+    syncBubbles(state)
+    discard state.form.given.GrabFocus()
+}
+
+fn readForm(&state app) void {
+    state.draft = readEditor(state.form, state.draft)
+}
+
+fn stopEditing(&state app, keep bool) void {
+    if !state.editing return
+    readForm(&state)
+    state.editing = false
+    if keep && !isBlank(state.draft) {
+        const saved = saveContact(state.library, state.draft) else {
+            refresh(&state)
+            return
+        }
+        state.current = saved
+    }
+    refresh(&state)
+}
+
+fn newDraft() Contact {
+    var item = emptyContact()
+    item.uid = glib.UuidStringRandom()
+    item
+}
+
+fn handle(&state app, event eventInfo) void {
+    const kind = kindOfMessage(event.code)
+    const payload = payloadOf(event.code)
+    if kind < 10 {
+        handleWindow(&state, kind, event)
+        return
+    }
+    if kind < 23 {
+        handleList(&state, kind, payload, event)
+        return
+    }
+    if kind < 27 {
+        handleEditor(&state, kind, payload)
+        return
+    }
+    handleDetail(state, kind, payload)
+}
+
+fn handleWindow(&state app, kind u64, event eventInfo) void {
+    if kind == closeWindow() {
+        stopEditing(&state, true)
+        state.quit = true
+        return
+    }
+    if kind == newContact() {
+        stopEditing(&state, true)
+        state.list.UnselectAll()
+        var draft = newDraft()
+        startEditing(&state, $draft)
+        return
+    }
+    if kind == importFile() {
+        singularity.ChooseOpenFile(
+            state.window.Window,
+            "Import Contacts",
+            "vCard Files",
+            "vcf",
+            state.emitter,
+            message(importPicked(), 0)
+        )
+        return
+    }
+    if kind == importPicked() {
+        importFrom(&state, event)
+        return
+    }
+    handleEdit(&state, kind)
+}
+
+fn handleEdit(&state app, kind u64) void {
+    if kind == editContact() && !state.editing {
+        const position = currentPosition(state)
+        if position < 0 return
+        var item = state.library.ContactAt(position)
+        startEditing(&state, $item)
+        return
+    }
+    if kind == showMore() && !state.editing {
+        state.more.Popup()
+        return
+    }
+    if kind == cancelEdit() {
+        stopEditing(&state, false)
+        return
+    }
+    if kind == finishEdit() {
+        stopEditing(&state, true)
+        return
+    }
+    if kind == searchChanged() {
+        state.query = state.search.Entry.GetText()
+        discard rebuildAndShow(&state)
+    }
+}
+
+fn rebuildAndShow(&state app) bool {
+    const chosen = rebuildList(&state)
+    if chosen >= 0 {
+        selectIndex(state, chosen)
+        showCurrent(state)
+        return true
+    }
+    state.current = ""
+    if state.order.Len() > 0 {
+        state.current = state.library.files.At(positionOf(state.order.At(0)))
+        selectIndex(state, 0)
+    }
+    showCurrent(state)
+    false
+}
+
+fn chooseRow(&state app, index i32) void {
+    if index < 0 || index >= state.order.Len() return
+    const file = state.library.files.At(positionOf(state.order.At(index)))
+    if file == state.current && !state.editing return
+    stopEditing(&state, true)
+    if file == state.current return
+    state.current = file
+    showCurrent(state)
+}
+
+fn handleList(
+    &state app,
+    kind u64,
+    payload i32,
+    event eventInfo
+) void {
+    if state.editing && kind != selectRow() && kind != toggleSidebar() return
+    if kind == selectRow() {
+        chooseRow(&state, payload)
+        return
+    }
+    if kind == showAll() || kind == showFavorites() {
+        state.favoritesOnly = kind == showFavorites()
+        rebuildSidebar(state)
+        discard rebuildAndShow(&state)
+        return
+    }
+    if kind == clearSearch() {
+        state.search.Entry.SetText("")
+        state.query = ""
+        discard rebuildAndShow(&state)
+        return
+    }
+    if kind == findContact() {
+        discard state.search.Entry.GrabFocus()
+        return
+    }
+    if kind == toggleSidebar() {
+        state.window.SetSidebarVisible(!state.window.SidebarVisible())
+        return
+    }
+    handleContact(&state, kind, event)
+}
+
+fn handleContact(&state app, kind u64, event eventInfo) void {
+    const position = currentPosition(state)
+    if position < 0 && kind != exportEverything() && kind != exportAllPicked() {
+        return
+    }
+    if kind == toggleFavorite() {
+        var item = state.library.ContactAt(position)
+        item.favorite = !item.favorite
+        const saved = saveContact(state.library, item) else {
+            return
+        }
+        discard saved
+        refresh(&state)
+        return
+    }
+    if kind == askDelete() {
+        state.confirm.Popup()
+        return
+    }
+    if kind == deleteContact() {
+        discard removeContact(state.library, state.current)
+        state.current = ""
+        refresh(&state)
+        return
+    }
+    handleExport(&state, kind, event, position)
+}
+
+fn handleExport(
+    &state app,
+    kind u64,
+    event eventInfo,
+    position i32
+) void {
+    if kind == exportContact() {
+        singularity.ChooseSaveFile(
+            state.window.Window,
+            "Save Contact",
+            state.library.names.At(position) + ".vcf",
+            state.emitter,
+            message(exportPicked(), 0)
+        )
+        return
+    }
+    if kind == exportEverything() {
+        singularity.ChooseSaveFile(
+            state.window.Window,
+            "Export Contacts",
+            "Contacts.vcf",
+            state.emitter,
+            message(exportAllPicked(), 0)
+        )
+        return
+    }
+    const path = text.Copy(event.path)
+    if path == "" return
+    if kind == exportPicked() {
+        const card = serializeContact(state.library.ContactAt(position))
+        fs.WriteTextAtomic(path, card, 67108864) else {
+            return
+        }
+        return
+    }
+    if kind == exportAllPicked() {
+        const everything = exportAll(state.library)
+        fs.WriteTextAtomic(path, everything, 268435456) else {
+            return
+        }
+    }
+}
+
+fn pathOf($item Option<gobject.Object>) String {
+    match item {
+        Some(item): {
+            return gio.FileFrom(item.Pointer(), false).GetPath()
+        }
+        None: {
+            return ""
+        }
+    }
+}
+
+fn importFrom(&state app, event eventInfo) void {
+    const path = text.Copy(event.path)
+    if path == "" return
+    const body = fs.ReadTextSync(path, 268435456) else {
+        return
+    }
+    discard importCards(state.library, body)
+    refresh(&state)
+}
+
+fn handleEditor(&state app, kind u64, payload i32) void {
+    if !state.editing return
+    readForm(&state)
+    if kind == addPhone() {
+        state.draft.phones.Append("")
+        state.draft.phoneKinds.Append("cell")
+    }
+    if kind == addEmail() {
+        state.draft.emails.Append("")
+        state.draft.emailKinds.Append("home")
+    }
+    if kind == removePhone() {
+        state.draft.phones = withoutAt(state.draft.phones, payload)
+        state.draft.phoneKinds = withoutAt(state.draft.phoneKinds, payload)
+    }
+    if kind == removeEmail() {
+        state.draft.emails = withoutAt(state.draft.emails, payload)
+        state.draft.emailKinds = withoutAt(state.draft.emailKinds, payload)
+    }
+    showEditor(&state)
+}
+
+fn handleDetail(state app, kind u64, payload i32) void {
+    const position = currentPosition(state)
+    if position < 0 return
+    const item = state.library.ContactAt(position)
+    if kind == emailTo() && payload < item.emails.Len() {
+        const address = item.emails.At(payload)
+        singularity.Launch(state.window.Window, "mailto:" + address)
+        return
+    }
+    if kind == callNumber() && payload < item.phones.Len() {
+        const number = texts.Replace(item.phones.At(payload), " ", "")
+        singularity.Launch(state.window.Window, "tel:" + number)
+        return
+    }
+    if kind == copyPhone() && payload < item.phones.Len() {
+        singularity.CopyText(state.window.Window, item.phones.At(payload))
+        return
+    }
+    if kind == copyEmail() && payload < item.emails.Len() {
+        singularity.CopyText(state.window.Window, item.emails.At(payload))
+        return
+    }
+    if kind == copyCard() {
+        singularity.CopyText(state.window.Window, serializeContact(item))
+        return
+    }
+    handleAddress(state, item, kind, payload)
+}
+
+fn handleAddress(state app, item Contact, kind u64, payload i32) void {
+    if kind == openLink() && payload < item.urls.Len() {
+        const link = item.urls.At(payload)
+        if text.Contains(link, "://") {
+            singularity.Launch(state.window.Window, link)
+            return
+        }
+        singularity.Launch(state.window.Window, "https://" + link)
+        return
+    }
+    if payload >= item.addresses.Len() return
+    const shown = formatAddress(item.addresses.At(payload))
+    if kind == copyAddress() {
+        singularity.CopyText(state.window.Window, shown)
+        return
+    }
+    if kind == showMap() {
+        const query = glib.UriEscapeString(
+            texts.Replace(shown, "\n", ", "),
+            "",
+            false
+        )
+        singularity.Launch(state.window.Window, "geo:0,0?q=" + query)
+    }
+}
+
+fn main() i32 {
+    var runtime = singularity.Start("dev.sinty.contacts", "Contacts")
+    singularity.LoadCss(styleSheet())
+    var state = newApp(runtime.Emitter())
+    refresh(&state)
+    state.window.Present()
+    while !state.quit {
+        const next = runtime.Next()
+        match next {
+            Some(event): {
+                var taken = $event
+                const item = replace taken.Item with .None
+                const info = eventInfo {
+                    code = taken.Code
+                    path = pathOf($item)
+                }
+                if info.code != 0 {
+                    handle(&state, info)
+                }
+            }
+            None: {
+                return 0
+            }
+        }
+    }
+    state.window.Destroy()
+    0
+}

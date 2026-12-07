@@ -1,0 +1,244 @@
+package contacts
+
+import std.text
+import sit.glib
+import texts
+
+// Holds one person as read from a vCard.
+struct Contact {
+    uid String
+    given String
+    family String
+    additional String
+    prefix String
+    suffix String
+    formatted String
+    nickname String
+    org String
+    title String
+    note String
+    birthday String
+    favorite bool
+    phones texts.List
+    phoneKinds texts.List
+    emails texts.List
+    emailKinds texts.List
+    urls texts.List
+    addresses texts.List
+    categories texts.List
+    extra texts.List
+    file String
+}
+
+fn emptyContact() Contact {
+    Contact {
+        uid = ""
+        given = ""
+        family = ""
+        additional = ""
+        prefix = ""
+        suffix = ""
+        formatted = ""
+        nickname = ""
+        org = ""
+        title = ""
+        note = ""
+        birthday = ""
+        favorite = false
+        phones = texts.NewList()
+        phoneKinds = texts.NewList()
+        emails = texts.NewList()
+        emailKinds = texts.NewList()
+        urls = texts.NewList()
+        addresses = texts.NewList()
+        categories = texts.NewList()
+        extra = texts.NewList()
+        file = ""
+    }
+}
+
+fn unit() String {
+    texts.FromCode(31)
+}
+
+fn joinedWords(parts texts.List, separator String) String {
+    var out = texts.NewList()
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.Trim(parts.At(index))
+        index += 1
+        if part != "" {
+            out.Append($part)
+        }
+    }
+    texts.Join(out, separator)
+}
+
+fn displayName(item Contact) String {
+    const formatted = texts.Trim(item.formatted)
+    if formatted != "" return formatted
+    var parts = texts.NewList()
+    parts.Append(text.Copy(item.prefix))
+    parts.Append(text.Copy(item.given))
+    parts.Append(text.Copy(item.additional))
+    parts.Append(text.Copy(item.family))
+    parts.Append(text.Copy(item.suffix))
+    const name = joinedWords(parts, " ")
+    if name != "" return name
+    if item.nickname != "" return text.Copy(item.nickname)
+    if item.org != "" return text.Copy(item.org)
+    if item.emails.Len() > 0 return item.emails.At(0)
+    if item.phones.Len() > 0 return item.phones.At(0)
+    ""
+}
+
+fn shownName(item Contact) String {
+    const name = displayName(item)
+    if name == "" return "Unnamed"
+    name
+}
+
+fn upperRune(value String) String {
+    const trimmed = texts.Trim(value)
+    if trimmed == "" return ""
+    const rune = texts.RuneAt(trimmed, 0)
+    glib.Utf8Strup(texts.Slice(trimmed, 0, rune.Width), -1)
+}
+
+fn initialsOf(item Contact) String {
+    var first = text.Copy(item.given)
+    if texts.Trim(first) == "" {
+        first = displayName(item)
+    }
+    var out = upperRune(first)
+    if texts.Trim(item.family) != "" return out + upperRune(item.family)
+    const words = texts.Fields(displayName(item))
+    if words.Len() > 1 {
+        out = out + upperRune(words.At(words.Len() - 1))
+    }
+    out
+}
+
+fn sortKeyOf(item Contact) String {
+    var key = displayName(item)
+    if item.family != "" {
+        key = item.family + " " + item.given
+    }
+    glib.Utf8Normalize(glib.Utf8Casefold(key, -1), -1, .All)
+}
+
+fn letterOf(item Contact) String {
+    var key = texts.Trim(displayName(item))
+    if item.family != "" {
+        key = texts.Trim(item.family)
+    }
+    if key == "" return "#"
+    const rune = texts.RuneAt(key, 0)
+    if !texts.IsLetter(rune.Code) return "#"
+    const upper = upperRune(texts.Slice(key, 0, rune.Width))
+    const plain = glib.Utf8Normalize(upper, -1, .Nfd)
+    const base = texts.RuneAt(plain, 0)
+    texts.Slice(plain, 0, base.Width)
+}
+
+fn subtitleOf(item Contact) String {
+    var sub = ""
+    if item.org != "" {
+        sub = text.Copy(item.org)
+    }
+    if sub == "" && item.emails.Len() > 0 {
+        sub = item.emails.At(0)
+    }
+    if sub == "" && item.phones.Len() > 0 {
+        sub = item.phones.At(0)
+    }
+    if sub == displayName(item) return ""
+    sub
+}
+
+fn digitsOf(value String) String {
+    var out = ""
+    var index u64 = 0
+    const length = text.ByteLen(value)
+    while index < length {
+        const code = texts.ByteAt(value, index)
+        index += 1
+        if code >= 48 && code <= 57 {
+            out = out + texts.FromCode(code)
+        }
+    }
+    out
+}
+
+fn folded(value String) String {
+    glib.Utf8Casefold(value, -1)
+}
+
+fn searchTextOf(item Contact) String {
+    var parts = texts.NewList()
+    parts.Append(displayName(item))
+    parts.Append(text.Copy(item.nickname))
+    parts.Append(text.Copy(item.org))
+    parts.Append(texts.Join(item.phones, " "))
+    parts.Append(texts.Join(item.emails, " "))
+    var index = 0
+    while index < item.addresses.Len() {
+        parts.Append(formatAddress(item.addresses.At(index)))
+        index += 1
+    }
+    parts.Append(text.Copy(item.note))
+    folded(texts.Join(parts, unit()))
+}
+
+fn phoneDigitsOf(item Contact) String {
+    var out = texts.NewList()
+    var index = 0
+    while index < item.phones.Len() {
+        out.Append(digitsOf(item.phones.At(index)))
+        index += 1
+    }
+    texts.Join(out, unit())
+}
+
+fn addressPart(address String, position i32) String {
+    const parts = texts.Split(address, 31)
+    if position >= parts.Len() return ""
+    parts.At(position)
+}
+
+fn formatAddress(address String) String {
+    var lines = texts.NewList()
+    const street = addressPart(address, 1)
+    if street != "" {
+        lines.Append($street)
+    }
+    var place = texts.NewList()
+    place.Append(addressPart(address, 4))
+    place.Append(addressPart(address, 2))
+    var second = joinedWords(place, " ")
+    const region = addressPart(address, 3)
+    if region != "" && second != "" {
+        second = second + ", " + region
+    }
+    if region != "" && second == "" {
+        second = text.Copy(region)
+    }
+    if second != "" {
+        lines.Append($second)
+    }
+    const country = addressPart(address, 5)
+    if country != "" {
+        lines.Append($country)
+    }
+    texts.Join(lines, "\n")
+}
+
+fn kindLabel(kind String) String {
+    if kind == "cell" return "Mobile"
+    if kind == "work" return "Work"
+    if kind == "home" return "Home"
+    if kind == "fax" return "Fax"
+    if kind == "pager" return "Pager"
+    if kind == "main" return "Main"
+    "Other"
+}

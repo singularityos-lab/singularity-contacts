@@ -1,0 +1,474 @@
+package contacts
+
+import std.text
+import sit.gtk
+import singularity
+import texts
+
+fn styleSheet() String {
+    ".contacts-list-pane { padding-top: 56px; }\n" +
+        ".contacts-list { background: transparent;" +
+        " padding: 0 8px 8px 8px; }\n" +
+        ".contacts-list > row { border-radius: 10px; padding: 6px 8px;" +
+        " margin: 1px 0; }\n" +
+        ".contacts-list > row:selected { background-color: @hover_btn_bg;" +
+        " color: @hover_btn_fg; }\n" +
+        ".contacts-letter { font-size: 12px; font-weight: 800;" +
+        " opacity: 0.55; padding: 12px 10px 4px 10px; }\n" +
+        ".contacts-row-name { font-weight: 600; }\n" +
+        ".contacts-star { color: @warning_color; }\n" +
+        ".contacts-count { font-size: 12px; font-feature-settings: \"tnum\";" +
+        " opacity: 0.55; }\n" +
+        ".contacts-section { font-weight: 700; font-size: 15px;" +
+        " margin-top: 4px; }\n" +
+        ".contacts-action { border-radius: 99px; padding: 6px 16px;" +
+        " background-color: alpha(@window_fg_color, 0.07); border: none;" +
+        " box-shadow: none; }\n" +
+        ".contacts-action:hover { background-color:" +
+        " alpha(@window_fg_color, 0.12); }\n" +
+        ".contacts-fav-on { background-color: @hover_btn_bg;" +
+        " color: @hover_btn_fg; }\n" +
+        ".contacts-note { padding: 12px 14px; border-radius: 12px;" +
+        " background-color: alpha(@window_fg_color, 0.05); }\n" +
+        ".contacts-note-edit { padding: 10px; border-radius: 12px;" +
+        " border: 1px solid alpha(@borders, 0.8); }\n" +
+        ".contacts-add-field { border-radius: 99px; padding: 4px 14px; }\n"
+}
+
+fn label(value String, classes String) gtk.Label {
+    const made = gtk.NewLabel(value)
+    const names = texts.Fields(classes)
+    var index = 0
+    while index < names.Len() {
+        made.AddCssClass(names.At(index))
+        index += 1
+    }
+    made
+}
+
+fn flatIcon(icon String, tooltip String, $handler fn() void) gtk.Button {
+    const button = gtk.NewButtonFromIconName(icon)
+    button.AddCssClass("flat")
+    button.SetValign(.Center)
+    button.SetTooltipText(tooltip)
+    discard button.ConnectClicked($handler)
+    button
+}
+
+fn listRow(library Library, position i32) gtk.ListBoxRow {
+    const row = gtk.NewListBoxRow()
+    row.AddCssClass("contacts-row")
+    const line = gtk.NewBox(.Horizontal, 12)
+    line.Append(
+        singularity.NewAvatar(
+            library.initials.At(position),
+            library.names.At(position),
+            36
+        )
+    )
+    const words = gtk.NewBox(.Vertical, 1)
+    words.SetValign(.Center)
+    words.SetHexpand(true)
+    const name = label(library.names.At(position), "contacts-row-name")
+    name.SetXalign(0.0)
+    name.SetEllipsize(.End)
+    words.Append(name)
+    const sub = library.subtitles.At(position)
+    if sub != "" {
+        const detail = label(sub, "dim-label caption")
+        detail.SetXalign(0.0)
+        detail.SetEllipsize(.End)
+        words.Append(detail)
+    }
+    line.Append(words)
+    if library.Favorite(position) {
+        const star = gtk.NewImageFromIconName("starred-symbolic")
+        star.AddCssClass("contacts-star")
+        line.Append(star)
+    }
+    row.SetChild(line)
+    row
+}
+
+fn letterHeader(letter String) gtk.Label {
+    const header = label(letter, "contacts-letter")
+    header.SetXalign(0.0)
+    header
+}
+
+fn sourceRow(
+    icon String,
+    title String,
+    count i32,
+    active bool,
+    $handler fn() void
+) gtk.Button {
+    const row = singularity.NewSidebarRow(icon, title)
+    const amount = u64.From(count) else {
+        return gtk.ButtonFrom(row.Button.Pointer(), false)
+    }
+    row.AddSuffix(label(texts.FormatUnsigned(amount, 10), "contacts-count"))
+    row.SetActive(active)
+    discard row.Button.ConnectClicked($handler)
+    gtk.ButtonFrom(row.Button.Pointer(), false)
+}
+
+fn welcomeActions(
+    page singularity.WelcomePage,
+    emitter singularity.Emitter
+) void {
+    page.AddAction(
+        "avatar-default",
+        "New Contact",
+        "Add someone by hand",
+        emitter.Handler(message(newContact(), 0))
+    )
+    page.AddAction(
+        "text-x-vcard",
+        "Import",
+        "Contacts from a vCard file",
+        emitter.Handler(message(importFile(), 0))
+    )
+}
+
+fn welcomePage(emitter singularity.Emitter) gtk.Box {
+    const page = singularity.NewWelcomePage(
+        "dev.sinty.contacts",
+        "Contacts",
+        "The people you know, on this computer"
+    )
+    welcomeActions(page, emitter)
+    gtk.BoxFrom(page.Root.Pointer(), false)
+}
+
+fn noSelection(emitter singularity.Emitter) gtk.Box {
+    const page = singularity.NewWelcomePage(
+        "dev.sinty.contacts",
+        "No Contact Selected",
+        "Pick someone from the list to see their details"
+    )
+    welcomeActions(page, emitter)
+    page.AddAction(
+        "system-search",
+        "Search",
+        "Find someone by name, email or phone",
+        emitter.Handler(message(findContact(), 0))
+    )
+    gtk.BoxFrom(page.Root.Pointer(), false)
+}
+
+fn noFavorites(emitter singularity.Emitter) gtk.Box {
+    const page = singularity.NewWelcomePage(
+        "dev.sinty.contacts",
+        "Favorites",
+        "Mark people you contact often with the star"
+    )
+    page.AddAction(
+        "x-office-addressbook",
+        "All Contacts",
+        "Pick someone to mark as a favorite",
+        emitter.Handler(message(showAll(), 0))
+    )
+    page.AddAction(
+        "avatar-default",
+        "New Contact",
+        "Add someone by hand",
+        emitter.Handler(message(newContact(), 0))
+    )
+    gtk.BoxFrom(page.Root.Pointer(), false)
+}
+
+fn noResults(emitter singularity.Emitter) gtk.Box {
+    const page = singularity.NewStatusPage(
+        "system-search",
+        "No Contacts Found",
+        "No contacts match your search."
+    )
+    const clear = gtk.NewButtonWithLabel("Clear Search")
+    clear.SetHalign(.Center)
+    clear.AddCssClass("pill")
+    clear.AddCssClass("suggested-action")
+    discard clear.ConnectClicked(emitter.Handler(message(clearSearch(), 0)))
+    page.Add(clear)
+    gtk.BoxFrom(page.Root.Pointer(), false)
+}
+
+fn actionPill(icon String, title String, $handler fn() void) gtk.Button {
+    const button = gtk.NewButton()
+    button.AddCssClass("contacts-action")
+    const line = gtk.NewBox(.Horizontal, 6)
+    line.Append(gtk.NewImageFromIconName(icon))
+    line.Append(gtk.NewLabel(title))
+    button.SetChild(line)
+    discard button.ConnectClicked($handler)
+    button
+}
+
+fn contactHead(library Library, position i32, item Contact) gtk.Box {
+    const head = gtk.NewBox(.Vertical, 8)
+    head.SetHalign(.Center)
+    head.Append(
+        singularity.NewAvatar(
+            library.initials.At(position),
+            library.names.At(position),
+            112
+        )
+    )
+    const name = label(shownName(item), "title-1")
+    name.SetWrap(true)
+    name.SetJustify(.Center)
+    head.Append(name)
+    var parts = texts.NewList()
+    parts.Append(text.Copy(item.title))
+    parts.Append(text.Copy(item.org))
+    var sub = joinedWords(parts, " · ")
+    const nick = item.nickname != "" && item.nickname != displayName(item)
+    if nick && sub != "" {
+        sub = "“" + item.nickname + "” · " + sub
+    }
+    if nick && sub == "" {
+        sub = "“" + item.nickname + "”"
+    }
+    if sub != "" {
+        const detail = label(sub, "dim-label")
+        detail.SetWrap(true)
+        detail.SetJustify(.Center)
+        head.Append(detail)
+    }
+    head
+}
+
+fn contactActions(
+    item Contact,
+    emitter singularity.Emitter
+) gtk.Box {
+    const actions = gtk.NewBox(.Horizontal, 8)
+    actions.SetHalign(.Center)
+    if item.emails.Len() > 0 {
+        actions.Append(
+            actionPill(
+                "mail-send-symbolic",
+                "Email",
+                emitter.Handler(message(emailTo(), 0))
+            )
+        )
+    }
+    if item.phones.Len() > 0 {
+        actions.Append(
+            actionPill(
+                "call-start-symbolic",
+                "Call",
+                emitter.Handler(message(callNumber(), 0))
+            )
+        )
+    }
+    var icon = "non-starred-symbolic"
+    var title = "Add to Favorites"
+    if item.favorite {
+        icon = "starred-symbolic"
+        title = "Favorite"
+    }
+    const favorite = actionPill(
+        icon,
+        title,
+        emitter.Handler(message(toggleFavorite(), 0))
+    )
+    if item.favorite {
+        favorite.AddCssClass("contacts-fav-on")
+    }
+    actions.Append(favorite)
+    actions
+}
+
+fn phoneGroup(item Contact, emitter singularity.Emitter) gtk.Box {
+    const group = singularity.NewPreferencesGroup("Phone")
+    var index = 0
+    while index < item.phones.Len() {
+        const row = singularity.NewActionRow(
+            item.phones.At(index),
+            kindLabel(listAt(item.phoneKinds, index, "cell"))
+        )
+        row.AddSuffix(
+            flatIcon(
+                "call-start-symbolic",
+                "Call",
+                emitter.Handler(message(callNumber(), index))
+            )
+        )
+        row.AddSuffix(
+            flatIcon(
+                "edit-copy-symbolic",
+                "Copy",
+                emitter.Handler(message(copyPhone(), index))
+            )
+        )
+        group.AddRow(row.Row)
+        index += 1
+    }
+    gtk.BoxFrom(group.Root.Pointer(), false)
+}
+
+fn emailGroup(item Contact, emitter singularity.Emitter) gtk.Box {
+    const group = singularity.NewPreferencesGroup("Email")
+    var index = 0
+    while index < item.emails.Len() {
+        const row = singularity.NewActionRow(
+            item.emails.At(index),
+            kindLabel(listAt(item.emailKinds, index, "home"))
+        )
+        row.AddSuffix(
+            flatIcon(
+                "mail-send-symbolic",
+                "Send Email",
+                emitter.Handler(message(emailTo(), index))
+            )
+        )
+        row.AddSuffix(
+            flatIcon(
+                "edit-copy-symbolic",
+                "Copy",
+                emitter.Handler(message(copyEmail(), index))
+            )
+        )
+        group.AddRow(row.Row)
+        index += 1
+    }
+    gtk.BoxFrom(group.Root.Pointer(), false)
+}
+
+fn addressGroup(item Contact, emitter singularity.Emitter) gtk.Box {
+    const group = singularity.NewPreferencesGroup("Address")
+    var index = 0
+    while index < item.addresses.Len() {
+        const address = item.addresses.At(index)
+        const row = singularity.NewActionRow(
+            formatAddress(address),
+            kindLabel(addressPart(address, 0))
+        )
+        row.AddSuffix(
+            flatIcon(
+                "mark-location-symbolic",
+                "Show on Map",
+                emitter.Handler(message(showMap(), index))
+            )
+        )
+        row.AddSuffix(
+            flatIcon(
+                "edit-copy-symbolic",
+                "Copy",
+                emitter.Handler(message(copyAddress(), index))
+            )
+        )
+        group.AddRow(row.Row)
+        index += 1
+    }
+    gtk.BoxFrom(group.Root.Pointer(), false)
+}
+
+fn moreGroup(item Contact, emitter singularity.Emitter) gtk.Box {
+    const group = singularity.NewPreferencesGroup("More")
+    var index = 0
+    while index < item.urls.Len() {
+        const row = singularity.NewActionRow(item.urls.At(index), "Website")
+        row.AddSuffix(
+            flatIcon(
+                "web-browser-symbolic",
+                "Open",
+                emitter.Handler(message(openLink(), index))
+            )
+        )
+        group.AddRow(row.Row)
+        index += 1
+    }
+    if item.birthday != "" {
+        const row = singularity.NewActionRow(
+            formatBirthday(item.birthday),
+            "Birthday"
+        )
+        group.AddRow(row.Row)
+    }
+    gtk.BoxFrom(group.Root.Pointer(), false)
+}
+
+fn monthName(month u64) String {
+    const names = texts.Split(
+        "January,February,March,April,May,June,July,August,September," +
+        "October,November,December",
+        44
+    )
+    const position = i32.From(month - 1) else {
+        return ""
+    }
+    names.At(position)
+}
+
+fn numberAt(value String, start u64, end u64) u64 {
+    const part = texts.Slice(value, start, end)
+    const parsed = texts.ParseUnsigned(part, 10, 32) else {
+        return 0
+    }
+    parsed
+}
+
+fn formatBirthday(value String) String {
+    var year u64 = 0
+    var month u64 = 0
+    var day u64 = 0
+    if text.StartsWith(value, "--") && text.ByteLen(value) >= 7 {
+        month = numberAt(value, 2, 4)
+        day = numberAt(value, 5, 7)
+    }
+    if !text.StartsWith(value, "--") && text.ByteLen(value) >= 10 {
+        year = numberAt(value, 0, 4)
+        month = numberAt(value, 5, 7)
+        day = numberAt(value, 8, 10)
+    }
+    if month < 1 || month > 12 || day < 1 || day > 31 return text.Copy(value)
+    const shown = texts.FormatUnsigned(day, 10) + " " + monthName(month)
+    if year == 0 return shown
+    shown + " " + texts.FormatUnsigned(year, 10)
+}
+
+fn noteSection(item Contact, detail gtk.Box) void {
+    if item.note == "" return
+    const heading = label("Notes", "contacts-section")
+    heading.SetXalign(0.0)
+    detail.Append(heading)
+    const note = label(item.note, "contacts-note")
+    note.SetWrap(true)
+    note.SetXalign(0.0)
+    note.SetSelectable(true)
+    detail.Append(note)
+}
+
+fn contactDetail(
+    library Library,
+    position i32,
+    emitter singularity.Emitter
+) gtk.Box {
+    const item = library.ContactAt(position)
+    const detail = gtk.NewBox(.Vertical, 18)
+    detail.AddCssClass("contacts-detail")
+    detail.SetMarginTop(64)
+    detail.SetMarginBottom(32)
+    detail.SetMarginStart(24)
+    detail.SetMarginEnd(24)
+    detail.Append(contactHead(library, position, item))
+    detail.Append(contactActions(item, emitter))
+    if item.phones.Len() > 0 {
+        detail.Append(phoneGroup(item, emitter))
+    }
+    if item.emails.Len() > 0 {
+        detail.Append(emailGroup(item, emitter))
+    }
+    if item.addresses.Len() > 0 {
+        detail.Append(addressGroup(item, emitter))
+    }
+    if item.urls.Len() > 0 || item.birthday != "" {
+        detail.Append(moreGroup(item, emitter))
+    }
+    noteSection(item, detail)
+    const from = label("Saved in On This Computer", "dim-label caption")
+    detail.Append(from)
+    singularity.NewClamp(detail, 560)
+}
