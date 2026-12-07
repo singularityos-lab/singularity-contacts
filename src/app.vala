@@ -35,6 +35,15 @@ namespace Singularity.Apps.Contacts {
                         warning ("together: %s", e.message);
                     }
                 });
+            }, () => {
+                t.session.create_link.begin (t.read_only, (obj, res) => {
+                    try {
+                        Singularity.Collab.Client.show_link (anchor, t.session.create_link.end (res));
+                        if (!togethers.has_key (book.id)) track (book.id, t);
+                    } catch (Error e) {
+                        warning ("together: %s", e.message);
+                    }
+                });
             });
         }
 
@@ -47,7 +56,7 @@ namespace Singularity.Apps.Contacts {
                         warning ("together: %s", e.message);
                     }
                 });
-            });
+            }, () => t.session.share_link (anchor, t.read_only));
         }
 
         public void join_together (string session, string title, string snapshot, string role, string from) {
