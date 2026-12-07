@@ -2,7 +2,8 @@ format foundation.lock/v1
 root contacts 0.1.0
 target linux
 package reals 0.1.4 sha256:ff4baa3e7e3e3c7e963f0d016fac9bfda77aea7fbc4105cd24ccb1773ed8786c registry foundation
-package singularity 0.1.0 sha256:f3fe511c011480f04c51397e8f7de5cf4b3e6958e17b5da6edc679ec8f25f373 path ../../libsingularity/foundation/singularity
+package singularity 0.1.0 sha256:9ca0185ce005897890a916bd3a247c91cb0613cb511f6b1ec4c7cd7a427ecfde path ../../libsingularity/foundation/singularity
+package singularity.style 0.1.0 sha256:94a9509b5515b98a4dbdcab73d542e2f713aa2022d3e924a61ce1508f84edf24 path ../../libsingularity/src
 package sit.gdk 0.1.0 sha256:29e320e606ade9f0230f1d50ee210ecf67a0e0f17f6ca456dd487a80f46a8a4f path ../../sit/foundation/gdk
 package sit.gio 0.1.0 sha256:6045a3a1b938a8680d942c98297e8d41e489c1286fcd14b3da1df031b8505dfe path ../../sit/foundation/gio
 package sit.glib 0.1.0 sha256:9b5c0315fb84f1ba91c6e7fcd6f156fd688921aadbf953853ae9ccf0041816ad path ../../sit/foundation/glib
@@ -17,6 +18,7 @@ edge contacts sit.gobject
 edge contacts sit.gtk
 edge contacts texts
 edge singularity reals
+edge singularity singularity.style
 edge singularity sit.gdk
 edge singularity sit.gio
 edge singularity sit.glib
