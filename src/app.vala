@@ -5,6 +5,81 @@ namespace Singularity.Apps.Contacts {
     public class ContactsApp : Singularity.Application, Singularity.Migration.Migratable, Singularity.Startup.Bootable {
         public Library library;
         private string? pending_action;
+        private Gee.HashMap<string, BookTogether> togethers = new Gee.HashMap<string, BookTogether> ();
+        private uint collab_bus_id = 0;
+
+        public override bool dbus_register (DBusConnection connection, string object_path) throws Error {
+            if (!base.dbus_register (connection, object_path)) return false;
+            collab_bus_id = connection.register_object ("/dev/sinty/contacts/Collab", new ContactsCollabBus (this));
+            return true;
+        }
+
+        public override void dbus_unregister (DBusConnection connection, string object_path) {
+            if (collab_bus_id != 0) connection.unregister_object (collab_bus_id);
+            collab_bus_id = 0;
+            base.dbus_unregister (connection, object_path);
+        }
+
+        public BookTogether? together_for (string book_id) {
+            return togethers[book_id];
+        }
+
+        public void share_live (AddressBook book, bool view_only, Gtk.Widget anchor) {
+            var t = BookTogether.host (book, view_only);
+            Singularity.Collab.Client.pick (anchor, true, (person) => {
+                t.session.share_with.begin (person, t.read_only, (obj, res) => {
+                    try {
+                        t.session.share_with.end (res);
+                        if (!togethers.has_key (book.id)) track (book.id, t);
+                    } catch (Error e) {
+                        warning ("together: %s", e.message);
+                    }
+                });
+            });
+        }
+
+        public void invite_together (BookTogether t, Gtk.Widget anchor) {
+            Singularity.Collab.Client.pick (anchor, true, (person) => {
+                t.session.share_with.begin (person, t.read_only, (obj, res) => {
+                    try {
+                        t.session.share_with.end (res);
+                    } catch (Error e) {
+                        warning ("together: %s", e.message);
+                    }
+                });
+            });
+        }
+
+        public void join_together (string session, string title, string snapshot, string role, string from) {
+            var t = BookTogether.join (session, title, snapshot, role, from);
+            library.add_shared (t.book);
+            track (t.book.id, t);
+            main_window ().show_book (t.book.id);
+        }
+
+        private void track (string book_id, BookTogether t) {
+            togethers[book_id] = t;
+            hold ();
+            t.ended.connect (() => forget (book_id, t));
+        }
+
+        private void forget (string book_id, BookTogether t) {
+            if (togethers[book_id] != t) return;
+            togethers.unset (book_id);
+            if (t.book != null) library.remove_shared (t.book);
+            release ();
+        }
+
+        public void stop_together (string book_id) {
+            var t = togethers[book_id];
+            if (t == null) return;
+            forget (book_id, t);
+            t.stop.begin ();
+        }
+
+        public void import_received (Gee.List<Contact> list) {
+            main_window ().import_parsed.begin (list);
+        }
 
         public ContactsApp () {
             Object (application_id: "dev.sinty.contacts", flags: ApplicationFlags.HANDLES_OPEN);

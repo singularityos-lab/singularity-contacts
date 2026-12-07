@@ -37,6 +37,9 @@ void test_round_trip () {
     string text = VCard.serialize (c);
     foreach (string line in text.split ("\r\n")) assert (line.length <= 76);
     var back = VCard.parse_one (text);
+    string stable = VCard.serialize (back, false);
+    assert (!stable.contains ("REV:"));
+    assert (VCard.serialize (VCard.parse_one (stable), false) == stable);
     assert (back.display_name == "José Núñez" && back.org == "Acme; Inc");
     assert (back.phones[0].kind == "home" && back.emails[0].kind == "work");
     assert (back.addresses[0].city == "Milano" && back.note == c.note && back.favorite && back.birthday == "--05-21");

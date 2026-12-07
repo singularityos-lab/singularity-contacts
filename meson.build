@@ -20,7 +20,7 @@ if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
 endif
 
 executable('singularity-contacts',
-  files('src/vcard.vala', 'src/books.vala', 'src/account_book.vala', 'src/avatar.vala', 'src/editor.vala', 'src/search.vala', 'src/hub.vala', 'src/window.vala', 'src/agent_intents.vala', 'src/app.vala'),
+  files('src/vcard.vala', 'src/books.vala', 'src/account_book.vala', 'src/avatar.vala', 'src/editor.vala', 'src/search.vala', 'src/hub.vala', 'src/together.vala', 'src/collab_bus.vala', 'src/window.vala', 'src/agent_intents.vala', 'src/app.vala'),
   dependencies: [gtk_dep, gee_dep, libsingularity_dep],
   install: true
 )
@@ -53,6 +53,10 @@ configure_file(
   configuration: service_conf,
   install: true,
   install_dir: get_option('datadir') / 'dbus-1' / 'services'
+)
+
+install_data('data/capabilities/dev.sinty.Collab.Contacts1.ini',
+  install_dir: get_option('datadir') / 'singularity' / 'capabilities'
 )
 
 install_data('data/dev.sinty.contacts.desktop',

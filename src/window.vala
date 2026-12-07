@@ -275,6 +275,15 @@ namespace Singularity.Apps.Contacts {
             if (inner != null) inner.append (badge);
             if (status != "") row.tooltip_text = status;
             row.clicked.connect (() => select_source (id));
+            if (library.book (id) != null) {
+                var press = new GestureClick ();
+                press.button = Gdk.BUTTON_SECONDARY;
+                press.pressed.connect (() => show_book_menu (id, row));
+                row.add_controller (press);
+                var hold = new GestureLongPress ();
+                hold.pressed.connect (() => show_book_menu (id, row));
+                row.add_controller (hold);
+            }
             source_rows[id] = row;
             sidebar.box.append (row);
         }
@@ -760,6 +769,32 @@ namespace Singularity.Apps.Contacts {
             }
         }
 
+        private void show_book_menu (string id, Widget anchor) {
+            var book = library.book (id);
+            if (book == null) return;
+            var menu = new ContextMenu (anchor);
+            menu.position = PositionType.BOTTOM;
+            var hosted = app.together_for (id);
+            if (book is SharedBook) {
+                menu.add_item (_("Leave Shared Address Book"), "process-stop-symbolic", () => app.stop_together (id));
+            } else if (hosted != null) {
+                menu.add_item (_("Invite More People…"), "system-users-symbolic", () => app.invite_together (hosted, anchor));
+                menu.add_item (_("Stop Sharing Live"), "process-stop-symbolic", () => app.stop_together (id));
+            } else {
+                menu.add_item (_("Share Live…"), "system-users-symbolic", () => app.share_live (book, false, anchor));
+                menu.add_item (_("Share Live to View…"), "system-users-symbolic", () => app.share_live (book, true, anchor));
+            }
+            menu.closed.connect (() => Idle.add (() => {
+                menu.unparent ();
+                return Source.REMOVE;
+            }));
+            menu.popup ();
+        }
+
+        public void show_book (string id) {
+            select_source (id);
+        }
+
         private void show_more () {
             if (current == null) return;
             var menu = new ContextMenu (stack);
@@ -880,8 +915,15 @@ namespace Singularity.Apps.Contacts {
                 yield file.load_contents_async (null, out data, null);
                 string text = (string) data;
                 if (!text.validate ()) text = convert (text, -1, "UTF-8", "WINDOWS-1252");
-                var parsed = VCard.parse (text);
-                int n = 0;
+                yield import_parsed (VCard.parse (text));
+            } catch (Error e) {
+                show_error (_("Could Not Import"), e.message);
+            }
+        }
+
+        public async void import_parsed (Gee.List<Contact> parsed) {
+            int n = 0;
+            try {
                 foreach (var c in parsed) {
                     bool exists = false;
                     foreach (var e in library.local.contacts) if (e.uid == c.uid) exists = true;
@@ -890,12 +932,12 @@ namespace Singularity.Apps.Contacts {
                     yield library.local.save (c);
                     n++;
                 }
-                rebuild ();
-                list_status.label = ngettext ("%d contact imported", "%d contacts imported", n).printf (n);
-                list_status.visible = true;
             } catch (Error e) {
                 show_error (_("Could Not Import"), e.message);
             }
+            rebuild ();
+            list_status.label = ngettext ("%d contact imported", "%d contacts imported", n).printf (n);
+            list_status.visible = true;
         }
 
         public async void export_contacts (Gee.List<Contact> items, string name) {

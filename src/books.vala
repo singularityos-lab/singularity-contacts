@@ -200,6 +200,16 @@ namespace Singularity.Apps.Contacts {
             books.remove (b);
         }
 
+        public void add_shared (AddressBook b) {
+            add_book (b);
+            changed ();
+        }
+
+        public void remove_shared (AddressBook b) {
+            books.remove (b);
+            changed ();
+        }
+
         public AddressBook? book (string id) {
             foreach (var b in books) if (b.id == id) return b;
             return null;

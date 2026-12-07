@@ -411,7 +411,7 @@ namespace Singularity.Apps.Contacts {
             }
         }
 
-        public static string serialize (Contact c) {
+        public static string serialize (Contact c, bool stamp = true) {
             var sb = new StringBuilder ();
             sb.append ("BEGIN:VCARD\r\nVERSION:3.0\r\n");
             sb.append (fold ("UID:" + escape (c.uid != "" ? c.uid : Uuid.string_random ())));
@@ -439,8 +439,7 @@ namespace Singularity.Apps.Contacts {
             }
             if (c.photo != null && c.photo.length > 0) sb.append (fold ("PHOTO;ENCODING=b;TYPE=" + c.photo_type.up () + ":" + Base64.encode (c.photo)));
             foreach (string raw in c.extra) sb.append (fold (raw));
-            var now = new DateTime.now_utc ();
-            sb.append ("REV:" + now.format ("%Y%m%dT%H%M%SZ") + "\r\n");
+            if (stamp) sb.append ("REV:" + new DateTime.now_utc ().format ("%Y%m%dT%H%M%SZ") + "\r\n");
             sb.append ("END:VCARD\r\n");
             return sb.str;
         }
