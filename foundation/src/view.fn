@@ -135,7 +135,7 @@ fn welcomePage(emitter singularity.Emitter) gtk.Box {
     const page = singularity.NewWelcomePage(
         "dev.sinty.contacts",
         "Contacts",
-        "The people you know, on this computer"
+        "Stored on this computer"
     )
     welcomeActions(page, emitter)
     gtk.BoxFrom(page.Root.Pointer(), false)
@@ -145,7 +145,7 @@ fn noSelection(emitter singularity.Emitter) gtk.Box {
     const page = singularity.NewWelcomePage(
         "dev.sinty.contacts",
         "No Contact Selected",
-        "Pick someone from the list to see their details"
+        ""
     )
     welcomeActions(page, emitter)
     page.AddAction(
@@ -160,13 +160,13 @@ fn noSelection(emitter singularity.Emitter) gtk.Box {
 fn noFavorites(emitter singularity.Emitter) gtk.Box {
     const page = singularity.NewWelcomePage(
         "dev.sinty.contacts",
-        "Favorites",
-        "Mark people you contact often with the star"
+        "No Favorites",
+        "Star a contact to add it."
     )
     page.AddAction(
         "x-office-addressbook",
         "All Contacts",
-        "Pick someone to mark as a favorite",
+        "Choose a contact to star",
         emitter.Handler(message(showAll(), 0))
     )
     page.AddAction(
