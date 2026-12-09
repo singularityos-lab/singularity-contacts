@@ -3,7 +3,7 @@ using Sit;
 namespace Singularity.Apps.Contacts {
 
     public class ContactAvatar : Widget {
-        private Gdk.Texture? texture;
+        private Sit.Texture? texture;
         private string initials = "";
         private string seed = "";
         private int size;
@@ -21,7 +21,7 @@ namespace Singularity.Apps.Contacts {
             seed = c != null ? c.display_name : "";
             if (c != null && c.photo != null && c.photo.length > 0) {
                 try {
-                    texture = Gdk.Texture.from_bytes (new Bytes (c.photo));
+                    texture = Sit.Texture.from_bytes (new Bytes (c.photo));
                 } catch (Error e) {
                     texture = null;
                 }
@@ -37,7 +37,7 @@ namespace Singularity.Apps.Contacts {
         public override void snapshot (Snapshot snap) {
             float s = (float) int.min (get_width (), get_height ());
             var rect = Graphene.Rect ().init ((get_width () - s) / 2, (get_height () - s) / 2, s, s);
-            var clip = Gsk.RoundedRect ().init_from_rect (rect, s / 2);
+            var clip = Sit.RoundedRect ().init_from_rect (rect, s / 2);
             snap.push_rounded_clip (clip);
             if (texture != null) {
                 float tw = texture.width, th = texture.height;
@@ -45,7 +45,7 @@ namespace Singularity.Apps.Contacts {
                 var tr = Graphene.Rect ().init (rect.origin.x + (s - tw * scale) / 2, rect.origin.y + (s - th * scale) / 2, tw * scale, th * scale);
                 snap.append_texture (texture, tr);
             } else {
-                var bg = Gdk.RGBA ();
+                var bg = Sit.RGBA ();
                 bg.parse (COLORS[(seed.hash () % COLORS.length)]);
                 snap.append_color (bg, rect);
                 var layout = create_pango_layout (initials != "" ? initials : "?");
@@ -58,7 +58,7 @@ namespace Singularity.Apps.Contacts {
                 layout.get_pixel_size (out lw, out lh);
                 snap.save ();
                 snap.translate (Graphene.Point () { x = rect.origin.x + (s - lw) / 2, y = rect.origin.y + (s - lh) / 2 });
-                var white = Gdk.RGBA ();
+                var white = Sit.RGBA ();
                 white.parse ("#ffffff");
                 snap.append_layout (layout, white);
                 snap.restore ();

@@ -67,11 +67,11 @@ namespace SingularityContactsWidget {
         }
 
         private static string local_dir () {
-            return Path.build_filename (Environment.get_user_data_dir (), "singularity", "contacts");
+            return GLib.Path.build_filename (Environment.get_user_data_dir (), "singularity", "contacts");
         }
 
         private static string cache_dir () {
-            return Path.build_filename (Environment.get_user_cache_dir (), "singularity-contacts");
+            return GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity-contacts");
         }
 
         private void watch (string dir) {
@@ -102,7 +102,7 @@ namespace SingularityContactsWidget {
                 if (!n.has_suffix (".vcf")) continue;
                 string text;
                 try {
-                    FileUtils.get_contents (Path.build_filename (dir, n), out text);
+                    FileUtils.get_contents (GLib.Path.build_filename (dir, n), out text);
                 } catch (FileError e) {
                     continue;
                 }

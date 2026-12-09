@@ -277,7 +277,7 @@ namespace Singularity.Apps.Contacts {
             row.clicked.connect (() => select_source (id));
             if (library.book (id) != null) {
                 var press = new GestureClick ();
-                press.button = Gdk.BUTTON_SECONDARY;
+                press.button = Sit.BUTTON_SECONDARY;
                 press.pressed.connect (() => show_book_menu (id, row));
                 row.add_controller (press);
                 var hold = new GestureLongPress ();
@@ -605,10 +605,10 @@ namespace Singularity.Apps.Contacts {
         }
 
         private void share_contact (Contact c) {
-            string dir = Path.build_filename (Environment.get_user_cache_dir (), "singularity", "contacts-share");
+            string dir = GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity", "contacts-share");
             DirUtils.create_with_parents (dir, 0700);
             string name = (c.display_name != "" ? c.display_name : _("Contact")).replace ("/", "-");
-            string path = Path.build_filename (dir, name + ".vcf");
+            string path = GLib.Path.build_filename (dir, name + ".vcf");
             try {
                 FileUtils.set_contents (path, VCard.serialize (c));
                 FileUtils.chmod (path, 0600);
@@ -800,7 +800,7 @@ namespace Singularity.Apps.Contacts {
             var menu = new ContextMenu (stack);
             Graphene.Rect bounds;
             if (more_bubble.compute_bounds (stack, out bounds)) {
-                var rect = Gdk.Rectangle ();
+                var rect = Sit.Rectangle ();
                 rect.x = (int) bounds.origin.x;
                 rect.y = (int) bounds.origin.y;
                 rect.width = (int) bounds.size.width;
@@ -997,11 +997,11 @@ namespace Singularity.Apps.Contacts {
             add_action (source);
             var keys = new EventControllerKey ();
             keys.key_pressed.connect ((keyval, code, state) => {
-                if (keyval == Gdk.Key.Escape && editing) {
+                if (keyval == Sit.Key.Escape && editing) {
                     stop_edit (false);
                     return true;
                 }
-                if ((keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter) && (state & Gdk.ModifierType.CONTROL_MASK) != 0 && editing) {
+                if ((keyval == Sit.Key.Return || keyval == Sit.Key.KP_Enter) && (state & Sit.ModifierType.CONTROL_MASK) != 0 && editing) {
                     stop_edit (true);
                     return true;
                 }
