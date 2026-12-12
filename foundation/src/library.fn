@@ -1,0 +1,249 @@
+package contacts
+
+import std.fs
+import std.text
+import sit.glib
+import texts
+
+// Holds the cards of the local address book and what the list shows.
+struct Library {
+    directory String
+    files texts.List
+    cards texts.List
+    names texts.List
+    keys texts.List
+    letters texts.List
+    subtitles texts.List
+    initials texts.List
+    favorites texts.List
+    searches texts.List
+    digits texts.List
+
+    // Counts the contacts.
+    fn Len(self) i32 {
+        self.cards.Len()
+    }
+
+    // Parses the contact at a position.
+    fn ContactAt(self, position i32) Contact {
+        var item = parseContact(self.cards.At(position))
+        item.file = self.files.At(position)
+        item
+    }
+
+    // Tells whether the contact at a position is a favorite.
+    fn Favorite(self, position i32) bool {
+        self.favorites.At(position) == "1"
+    }
+
+    // Counts the favorites.
+    fn FavoriteCount(self) i32 {
+        var count = 0
+        var index = 0
+        while index < self.Len() {
+            if self.Favorite(index) {
+                count += 1
+            }
+            index += 1
+        }
+        count
+    }
+
+    // Tells whether the contact at a position matches a search.
+    fn Matches(self, position i32, query String) bool {
+        const wanted = folded(texts.Trim(query))
+        if wanted == "" return true
+        if text.Contains(self.searches.At(position), wanted) return true
+        const numbers = digitsOf(wanted)
+        if text.ByteLen(numbers) < 3 return false
+        text.Contains(self.digits.At(position), numbers)
+    }
+
+    // Returns the position of a card file, or -1.
+    fn Find(self, file String) i32 {
+        self.files.Find(file)
+    }
+}
+
+fn contactsDirectory() String {
+    glib.GetUserDataDir() + "/singularity/contacts"
+}
+
+fn emptyLibrary(directory String) Library {
+    Library {
+        directory = text.Copy(directory)
+        files = texts.NewList()
+        cards = texts.NewList()
+        names = texts.NewList()
+        keys = texts.NewList()
+        letters = texts.NewList()
+        subtitles = texts.NewList()
+        initials = texts.NewList()
+        favorites = texts.NewList()
+        searches = texts.NewList()
+        digits = texts.NewList()
+    }
+}
+
+fn listCards(directory String) texts.List {
+    var names = texts.NewList()
+    const opened = fs.OpenDir(directory) else {
+        return names
+    }
+    var reader = $opened
+    while true {
+        const next = reader.Next() else {
+            return names.Sorted()
+        }
+        match next {
+            Some(name): {
+                if text.EndsWith(name, ".vcf") {
+                    names.Append($name)
+                }
+            }
+            None: {
+                return names.Sorted()
+            }
+        }
+    }
+    names
+}
+
+fn loadLibrary(directory String) Library {
+    ensureDirectory(glib.GetUserDataDir() + "/singularity")
+    ensureDirectory(directory)
+    var library = emptyLibrary(text.Copy(directory))
+    const names = listCards(directory)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        const body = fs.ReadTextSync(directory + "/" + name, 67108864) else {
+            continue
+        }
+        const cards = splitCards(body)
+        if cards.Len() == 0 continue
+        addCard(&library, name, cards.At(0))
+    }
+    library
+}
+
+fn addCard(&library Library, file String, card String) void {
+    const item = parseContact(card)
+    library.files.Append(text.Copy(file))
+    library.cards.Append(text.Copy(card))
+    library.names.Append(shownName(item))
+    library.keys.Append(sortKeyOf(item))
+    library.letters.Append(letterOf(item))
+    library.subtitles.Append(subtitleOf(item))
+    library.initials.Append(initialsOf(item))
+    var favorite = ""
+    if item.favorite {
+        favorite = "1"
+    }
+    library.favorites.Append($favorite)
+    library.searches.Append(searchTextOf(item))
+    library.digits.Append(phoneDigitsOf(item))
+}
+
+fn fileNameFor(item Contact) String {
+    if item.file != "" return text.Copy(item.file)
+    const safe = texts.Replace(texts.Replace(item.uid, "/", "-"), ".", "-")
+    safe + ".vcf"
+}
+
+fn saveContact(library Library, item Contact) Result<String, String> {
+    const name = fileNameFor(item)
+    const path = library.directory + "/" + name
+    fs.WriteTextAtomic(path, serializeContact(item), 67108864) else {
+        return .Err("could not write " + path)
+    }
+    .Ok(name)
+}
+
+fn removeContact(library Library, file String) bool {
+    fs.RemoveFile(library.directory + "/" + file) else {
+        return false
+    }
+    true
+}
+
+fn importCards(library Library, source String) i32 {
+    const cards = splitCards(source)
+    var saved = 0
+    var index = 0
+    while index < cards.Len() {
+        var item = parseContact(cards.At(index))
+        index += 1
+        if library.files.Contains(fileNameFor(item)) {
+            item.uid = glib.UuidStringRandom()
+        }
+        const written = saveContact(library, item) else {
+            continue
+        }
+        discard written
+        saved += 1
+    }
+    saved
+}
+
+fn exportAll(library Library) String {
+    var out = ""
+    var index = 0
+    while index < library.Len() {
+        out = out + serializeContact(library.ContactAt(index))
+        index += 1
+    }
+    out
+}
+
+fn padded(position i32) String {
+    const value = u64.From(position) else {
+        return "0000000000"
+    }
+    texts.Replace(texts.PadLeft(texts.FormatUnsigned(value, 10), 10), " ", "0")
+}
+
+fn positionOf(value String) i32 {
+    const parsed = texts.ParseUnsigned(texts.Trim(value), 10, 31) else {
+        return -1
+    }
+    const position = i32.From(parsed) else {
+        return -1
+    }
+    position
+}
+
+fn visibleOrder(
+    library Library,
+    favoritesOnly bool,
+    query String
+) texts.List {
+    var entries = texts.NewList()
+    var index = 0
+    while index < library.Len() {
+        const shown = !favoritesOnly || library.Favorite(index)
+        if shown && library.Matches(index, query) {
+            entries.Append(library.keys.At(index) + unit() + padded(index))
+        }
+        index += 1
+    }
+    const sorted = entries.Sorted()
+    var order = texts.NewList()
+    index = 0
+    while index < sorted.Len() {
+        order.Append(text.Copy(texts.Cut(sorted.At(index), unit()).After))
+        index += 1
+    }
+    order
+}
+
+fn ensureDirectory(path String) void {
+    const present = fs.Exists(path) else {
+        return
+    }
+    if present return
+    fs.CreateDirectory(path) else {
+        return
+    }
+}
