@@ -247,6 +247,12 @@ fn contactsMenu() sit.Menu {
 
 fn main(args [String]) i32 {
     i18n.SetLocale("singularity-contacts", i18n.ProgramLocaleDirectory())
+    var options = sinty.NewAppOptions("singularity-contacts")
+    options.Add("new-contact", "", i18n.TrIn("singularity-contacts", "Start a new contact"), "")
+    match options.Settle(args) {
+        Some(status): { return status }
+        None: {}
+    }
     sinty.RunApp<ContactsApp>(appId(), "singularity-contacts", i18n.TrIn("singularity-contacts", "Contacts"), true, args, fn(host sinty.AppHost) ContactsApp {
         ContactsApp { host = host pendingNew = false }
     })

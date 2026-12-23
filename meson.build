@@ -42,9 +42,6 @@ if get_option('legacy_vala')
     install: true,
     install_dir: get_option('libdir') / 'singularity' / 'widgets'
   )
-  install_data('widget/dev.sinty.contacts.favorites.widget',
-    install_dir: get_option('datadir') / 'singularity' / 'widgets'
-  )
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
   custom_target('singularity-contacts',
@@ -63,6 +60,35 @@ else
     install_dir: get_option('bindir')
   )
 endif
+
+foundation_widget = get_option('foundation_widget')
+
+if not get_option('legacy_vala') and foundation_widget == ''
+  widget_bundle = custom_target('widget-bundle',
+    output: 'widget-bundle',
+    command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'widget-module',
+              '--backend', 'llvm', '--kind', 'shared', '-o', '@OUTPUT@'],
+    build_always_stale: true
+  )
+  custom_target('widget-module',
+    input: widget_bundle,
+    output: 'libsingularity-contacts-widget.so',
+    command: ['cp', '@INPUT@' / 'lib' / 'libsingularity_contacts_widget.so', '@OUTPUT@'],
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'widgets'
+  )
+elif not get_option('legacy_vala')
+  install_data(foundation_widget,
+    rename: 'libsingularity-contacts-widget.so',
+    install_mode: 'rwxr-xr-x',
+    install_dir: get_option('libdir') / 'singularity' / 'widgets'
+  )
+endif
+
+install_data('widget/dev.sinty.contacts.favorites.widget',
+  install_dir: get_option('datadir') / 'singularity' / 'widgets'
+)
 
 install_data('data/search-providers/dev.sinty.contacts.ini',
   install_dir: get_option('datadir') / 'singularity' / 'search-providers'

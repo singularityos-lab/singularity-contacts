@@ -2,3 +2,4 @@ format foundation.workspace/v1
 member contacts contacts library
 member contactswidget widget library
 member singularity-contacts singularity-contacts
+member contactswidgetmodule widget-module library
