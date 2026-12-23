@@ -84,7 +84,8 @@ struct Editor {
         var shown = contacts.NewContact()
         shown.Given = self.given.Text()
         shown.Family = self.family.Text()
-        shown.Photo = self.contact().Photo
+        const saved = self.contact()
+        shown.Photo = text.Copy(saved.Photo)
         self.avatar.SetContact(.Some($shown))
     }
 
@@ -92,18 +93,18 @@ struct Editor {
         const root = sit.NewBox(.Vertical, 6)
         const group = sinty.NewPreferencesGroup("")
         const kind = NewKindMenu(address.Kind)
-        const head = sinty.NewActionRow(i18n.Tr("Address"), "")
+        const head = sinty.NewActionRow(i18n.TrIn("singularity-contacts", "Address"), "")
         head.AddSuffix(kind.Button)
         const remove = NewRemoveButton()
         const form = self.Handle()
         discard remove.OnClicked(fn() void capture($form, root) { form.dropAddress(root) })
         head.AddSuffix(remove)
         group.AddRow(head.AsWidget())
-        const street = sinty.NewEntryRow(i18n.Tr("Street"), texts.Replace(address.Street, "\n", ", "))
-        const postal = sinty.NewEntryRow(i18n.Tr("Postal Code"), address.Postal)
-        const city = sinty.NewEntryRow(i18n.Tr("City"), address.City)
-        const region = sinty.NewEntryRow(i18n.Tr("Region"), address.Region)
-        const country = sinty.NewEntryRow(i18n.Tr("Country"), address.Country)
+        const street = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Street"), texts.Replace(address.Street, "\n", ", "))
+        const postal = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Postal Code"), address.Postal)
+        const city = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "City"), address.City)
+        const region = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Region"), address.Region)
+        const country = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Country"), address.Country)
         group.AddRow(street.AsWidget())
         group.AddRow(postal.AsWidget())
         group.AddRow(city.AsWidget())
@@ -123,7 +124,7 @@ struct Editor {
     fn dropAddress(self, root sit.Box) void {
         self.change(fn(&state editorState) void capture(root) {
             var at = -1
-            state.addresses.Each(fn(index i32, item addressEditor) void capture(root, &at) { if item.root.Id() == root.Id() { at = index } })
+            state.addresses.Each(fn(index i32, item addressEditor) void capture(root, &at) { if sinty.WidgetKey(item.root) == sinty.WidgetKey(root) { at = index } })
             if at >= 0 { discard state.addresses.RemoveAt(at) }
         })
         self.places.Remove(root)
@@ -132,10 +133,10 @@ struct Editor {
     fn photoMenu(self, anchor sit.Widget) void {
         const menu = sinty.NewContextMenu(anchor)
         const chosen = self.Handle()
-        menu.AddItem(i18n.Tr("Choose Picture…"), "image-x-generic-symbolic", fn() void capture($chosen) { chosen.choosePhoto() })
+        menu.AddItem(i18n.TrIn("singularity-contacts", "Choose Picture…"), "image-x-generic-symbolic", fn() void capture($chosen) { chosen.choosePhoto() })
         if self.contact().Photo != "" {
             const cleared = self.Handle()
-            menu.AddItem(i18n.Tr("Remove Picture"), "user-trash-symbolic", fn() void capture($cleared) { cleared.setPhoto("") })
+            menu.AddItem(i18n.TrIn("singularity-contacts", "Remove Picture"), "user-trash-symbolic", fn() void capture($cleared) { cleared.setPhoto("") })
         }
         UnparentWhenClosed(menu)
         menu.Popup()
@@ -144,16 +145,16 @@ struct Editor {
     fn setPhoto(self, photo String) void {
         self.change(fn(&state editorState) void capture(photo) {
             state.contact.Photo = text.Copy(photo)
-            if photo != "" { state.contact.PhotoType = "jpeg" }
+            if text.ByteLen(photo) > 0 { state.contact.PhotoType = "jpeg" }
         })
         self.refreshAvatar()
     }
 
     fn choosePhoto(self) void {
         const dialog = sit.NewFileDialog()
-        dialog.SetTitle(i18n.Tr("Choose a Picture"))
+        dialog.SetTitle(i18n.TrIn("singularity-contacts", "Choose a Picture"))
         const filter = sit.NewFileFilter()
-        filter.SetName(i18n.Tr("Images"))
+        filter.SetName(i18n.TrIn("singularity-contacts", "Images"))
         filter.AddMimeType("image/*")
         dialog.SetFilters([filter])
         const form = self.Handle()
@@ -277,7 +278,9 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
             contact = contact.Clone() addresses = col.NewVec<addressEditor>() writable = texts.NewList() book = .None
         })
     })
-    discard root.OnDestroy(fn() void capture(key) {
+    const gone = text.Copy(key)
+    discard root.OnDestroy(fn() void capture($gone) {
+        const key = text.Copy(gone)
         editors.Edit(fn(&all col.Map<editorState>) void capture(key) { discard all.Remove(key) })
     })
     var given = text.Copy(contact.Given)
@@ -291,13 +294,13 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
     const avatar = contactswidget.NewContactAvatar(112)
     const form = Editor {
         Root = root key = text.Copy(key) window = window avatar = avatar
-        given = sinty.NewEntryRow(i18n.Tr("First Name"), given) family = sinty.NewEntryRow(i18n.Tr("Last Name"), family)
-        nickname = sinty.NewEntryRow(i18n.Tr("Nickname"), contact.Nickname) org = sinty.NewEntryRow(i18n.Tr("Company"), contact.Org)
-        job = sinty.NewEntryRow(i18n.Tr("Job Title"), contact.Title)
-        birthday = sinty.NewEntryRow(i18n.Tr("Birthday, for example 1990-05-21"), contact.Birthday) note = note
-        phones = NewFieldList(i18n.Tr("Phone"), i18n.Tr("Number"), .Phone, true, "cell")
-        emails = NewFieldList(i18n.Tr("Email"), i18n.Tr("Address"), .Email, true, "home")
-        urls = NewFieldList(i18n.Tr("Website"), "https://", .Url, false, "home") places = sit.NewBox(.Vertical, 10)
+        given = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "First Name"), given) family = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Last Name"), family)
+        nickname = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Nickname"), contact.Nickname) org = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Company"), contact.Org)
+        job = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Job Title"), contact.Title)
+        birthday = sinty.NewEntryRow(i18n.TrIn("singularity-contacts", "Birthday, for example 1990-05-21"), contact.Birthday) note = note
+        phones = NewFieldList(i18n.TrIn("singularity-contacts", "Phone"), i18n.TrIn("singularity-contacts", "Number"), .Phone, true, "cell")
+        emails = NewFieldList(i18n.TrIn("singularity-contacts", "Email"), i18n.TrIn("singularity-contacts", "Address"), .Email, true, "home")
+        urls = NewFieldList(i18n.TrIn("singularity-contacts", "Website"), "https://", .Url, false, "home") places = sit.NewBox(.Vertical, 10)
     }
 
     const photoBox = sit.NewBox(.Vertical, 8)
@@ -306,13 +309,13 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
     const photo = sit.NewButton()
     photo.AddCssClass("contacts-photo-button")
     photo.SetChild(avatar.Widget)
-    photo.SetTooltipText(i18n.Tr("Change Photo"))
+    photo.SetTooltipText(i18n.TrIn("singularity-contacts", "Change Photo"))
     const pictured = form.Handle()
     discard photo.OnClicked(fn() void capture($pictured, photo) { pictured.photoMenu(photo) })
     photoBox.Append(photo)
     root.Append(photoBox)
 
-    const names = sinty.NewPreferencesGroup(i18n.Tr("Name"))
+    const names = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Name"))
     names.AddRow(form.given.AsWidget())
     names.AddRow(form.family.AsWidget())
     names.AddRow(form.nickname.AsWidget())
@@ -322,7 +325,7 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
     form.family.OnChanged(fn() void capture($last) { last.refreshAvatar() })
     root.Append(names.Root)
 
-    const work = sinty.NewPreferencesGroup(i18n.Tr("Work"))
+    const work = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Work"))
     work.AddRow(form.org.AsWidget())
     work.AddRow(form.job.AsWidget())
     root.Append(work.Root)
@@ -337,7 +340,7 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
         form.addAddress(address)
     })
     root.Append(form.places)
-    const add = sit.NewButtonWithLabel(i18n.Tr("Add Address"))
+    const add = sit.NewButtonWithLabel(i18n.TrIn("singularity-contacts", "Add Address"))
     add.AddCssClass("contacts-add-field")
     add.SetHalign(.Start)
     const placed = form.Handle()
@@ -347,11 +350,11 @@ fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
     fillFields(form.urls, contact.Urls, "")
     root.Append(form.urls.Root)
 
-    const more = sinty.NewPreferencesGroup(i18n.Tr("More"))
+    const more = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "More"))
     more.AddRow(form.birthday.AsWidget())
     root.Append(more.Root)
 
-    const title = sit.NewLabel(i18n.Tr("Notes"))
+    const title = sit.NewLabel(i18n.TrIn("singularity-contacts", "Notes"))
     title.SetXalign(0.0)
     title.AddCssClass("contacts-section")
     root.Append(title)
@@ -379,7 +382,7 @@ fn addBookChoice(form Editor, source String) void {
     Books().Each(fn(index i32, book AddressBook) void capture(source, &labels, &ids, &selected) {
         discard index
         if book.ReadOnly return
-        if text.Equal(book.Id, source) { selected = u32.From(ids.Len()) else { 0 } }
+        if text.Equal(book.Id, source) { selected = position(ids.Len()) }
         labels.Append(book.FullName())
         ids.Append(text.Copy(book.Id))
     })
@@ -392,7 +395,7 @@ fn addBookChoice(form Editor, source String) void {
         state.writable = ids.Copy()
     })
     const group = sinty.NewPreferencesGroup("")
-    const row = sinty.NewActionRow(i18n.Tr("Save In"), "")
+    const row = sinty.NewActionRow(i18n.TrIn("singularity-contacts", "Save In"), "")
     row.AddSuffix(menu.Button)
     group.AddRow(row.AsWidget())
     form.Root.Append(group.Root)
@@ -459,4 +462,11 @@ fn ParseBirthday(value String) String {
         if validDay(month, day) return "--" + padded(month, 2) + "-" + padded(day, 2)
     }
     typed
+}
+
+fn position(index i32) u32 {
+    match u32.From(index) {
+        Ok(found): found
+        Err(_): 0
+    }
 }

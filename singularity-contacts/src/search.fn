@@ -16,8 +16,9 @@ fn WhenReady(limit u32, $work fn() void) void {
         return
     }
     const wait = nextWait()
-    waits.Edit(fn(&all col.Map<readyWait>) void capture($work, wait) {
-        all.Set(wait, readyWait { work = .Some($work) library = 0 timer = 0 })
+    var pending Option<fn() void> = .Some($work)
+    waits.Edit(fn(&all col.Map<readyWait>) void capture(&pending, wait) {
+        all.Set(wait, readyWait { work = replace pending with .None library = 0 timer = 0 })
     })
     const changed = text.Copy(wait)
     const connection = OnLibraryChanged(fn() void capture($changed) { if LibraryStarted() { finishWait(changed) } })
@@ -49,9 +50,10 @@ fn nextWait() String { gio.UuidStringRandom() }
 fn finishWait(wait String) void {
     const taken = waits.Edit(fn(&all col.Map<readyWait>) Option<readyWait> capture(wait) { all.Remove(wait) })
     const found = taken else { return }
-    DisconnectLibrary(found.library)
-    if found.timer != 0 { discard sit.RemoveSource(found.timer) }
-    const work = found.work else { return }
+    var ended = found
+    DisconnectLibrary(ended.library)
+    if ended.timer != 0 { discard sit.RemoveSource(ended.timer) }
+    const work = replace ended.work with .None else { return }
     work()
 }
 
@@ -88,7 +90,7 @@ fn SearchContacts(terms texts.List) texts.List {
 
 /// Answers one call of the desktop search.
 fn AnswerSearch(host sinty.AppHost, call sinty.SearchCall) void {
-    const method = call.Method
+    const method = text.Copy(call.Method)
     if method == "LaunchSearch" {
         discard MainWindow(host)
         sinty.ReplySearchDone(call)
@@ -104,7 +106,7 @@ fn AnswerSearch(host sinty.AppHost, call sinty.SearchCall) void {
 }
 
 fn answerReady(call sinty.SearchCall) void {
-    const method = call.Method
+    const method = text.Copy(call.Method)
     if method == "GetInitialResultSet" || method == "GetSubsearchResultSet" {
         sinty.ReplySearchResults(call, SearchContacts(call.Terms))
         return
@@ -128,8 +130,10 @@ fn answerReady(call sinty.SearchCall) void {
         return
     }
     if call.Action == "write" && email != "" {
-        const problem = sinty.OpenUri("mailto:" + gio.UriEscapeString(email, "@", false))
-        if problem != "" { gio.Warning("singularity-contacts", problem) }
+        match gio.AppInfoLaunchDefaultForUri("mailto:" + gio.UriEscapeString(email, "@", false), gio.NewAppLaunchContext()) {
+            Ok: {}
+            Err(problem): gio.Warning("singularity-contacts", problem.Message)
+        }
     }
     sinty.ReplySearchDone(call)
 }
@@ -153,20 +157,20 @@ fn replyMetas(call sinty.SearchCall) void {
         var details = sinty.NewSearchMetaDetails()
         if contact.Photo != "" { details.Icon = .Some(.Bytes(contact.PhotoBytes())) }
         var actions = sinty.NewSearchActions()
-        if contact.Phones.Len() > 0 { actions.Add("copy-phone", i18n.Tr("Copy Phone Number"), "call-start-symbolic") }
+        if contact.Phones.Len() > 0 { actions.Add("copy-phone", i18n.TrIn("singularity-contacts", "Copy Phone Number"), "call-start-symbolic") }
         if contact.Emails.Len() > 0 {
-            actions.Add("copy-email", i18n.Tr("Copy Email Address"), "edit-copy-symbolic")
-            actions.Add("write", i18n.Tr("Write an Email"), "mail-send-symbolic")
+            actions.Add("copy-email", i18n.TrIn("singularity-contacts", "Copy Email Address"), "edit-copy-symbolic")
+            actions.Add("write", i18n.TrIn("singularity-contacts", "Write an Email"), "mail-send-symbolic")
         }
         metas.AddDetailed(
             sinty.SearchMeta {
                 Id = id
-                Name = if shown != "" { shown } else { i18n.Tr("Unnamed") }
+                Name = if shown != "" { shown } else { i18n.TrIn("singularity-contacts", "Unnamed") }
                 Description = resultDescription(contact)
                 Icon = ""
                 Score = 0.0
             },
-            details,
+            $details,
             &actions
         )
     }

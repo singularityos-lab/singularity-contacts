@@ -25,7 +25,7 @@ struct ContactsWindow {
     status sit.Label
     search sinty.SearchBubble
     create sit.Button
-    edit sit.Button
+    pencil sit.Button
     more sit.Button
     cancel sit.Button
     save sit.Button
@@ -35,7 +35,7 @@ struct ContactsWindow {
         ContactsWindow {
             App = self.App key = text.Copy(self.key) host = self.host sidebar = self.sidebar stack = self.stack list = self.list
             animator = self.animator detail = self.detail status = self.status search = self.search create = self.create
-            edit = self.edit more = self.more cancel = self.cancel save = self.save
+            pencil = self.pencil more = self.more cancel = self.cancel save = self.save
         }
     }
 
@@ -65,10 +65,7 @@ struct ContactsWindow {
     fn editor(self) Option<Editor> {
         var found Option<Editor> = .None
         self.change(fn(&state windowState) void capture(&found) {
-            match state.editor {
-                Some(form): { found = .Some(form.Handle()) }
-                None: {}
-            }
+            found = copyEditor(state.editor)
         })
         found
     }
@@ -82,10 +79,7 @@ struct ContactsWindow {
     fn Current(self) Option<contacts.Contact> {
         var found Option<contacts.Contact> = .None
         self.change(fn(&state windowState) void capture(&found) {
-            match state.current {
-                Some(contact): { found = .Some(contact.Clone()) }
-                None: {}
-            }
+            found = copyContact(state.current)
         })
         found
     }
@@ -209,7 +203,7 @@ struct ContactsWindow {
         lines.SetValign(.Center)
         lines.SetHexpand(true)
         const shown = contact.DisplayName()
-        const name = sit.NewLabel(if shown != "" { text.Copy(shown) } else { i18n.Tr("Unnamed") })
+        const name = sit.NewLabel(if shown != "" { text.Copy(shown) } else { i18n.TrIn("singularity-contacts", "Unnamed") })
         name.SetXalign(0.0)
         name.SetEllipsize(.End)
         name.AddCssClass("contacts-row-name")
@@ -242,9 +236,9 @@ struct ContactsWindow {
             discard index
             if contact.Favorite { favorites += 1 }
         })
-        self.addSource("all", "system-users-symbolic", i18n.Tr("All Contacts"), all.Len(), "")
-        self.addSource("favorites", "starred-symbolic", i18n.Tr("Favorites"), favorites, "")
-        self.sidebar.Append(sinty.NewSidebarSectionLabel(i18n.Tr("Address Books")))
+        self.addSource("all", "system-users-symbolic", i18n.TrIn("singularity-contacts", "All Contacts"), all.Len(), "")
+        self.addSource("favorites", "starred-symbolic", i18n.TrIn("singularity-contacts", "Favorites"), favorites, "")
+        self.sidebar.Append(sinty.NewSidebarSectionLabel(i18n.TrIn("singularity-contacts", "Address Books")))
         var section = ""
         const window = self.Handle()
         Books().Each(fn(index i32, book AddressBook) void capture(window, &section) {
@@ -255,7 +249,7 @@ struct ContactsWindow {
             }
             window.addSource(book.Id, book.Icon, book.Name, BookSize(book.Id), book.Status)
         })
-        const add = sinty.NewSidebarRow("list-add-symbolic", i18n.Tr("Add Online Account"))
+        const add = sinty.NewSidebarRow("list-add-symbolic", i18n.TrIn("singularity-contacts", "Add Online Account"))
         add.Button.AddCssClass("contacts-add-account")
         const opened = self.Handle()
         discard add.Button.OnClicked(fn() void capture($opened) { opened.openAccounts() })
@@ -356,17 +350,17 @@ struct ContactsWindow {
 
     fn addNewAction(self, page sinty.WelcomePage) void {
         const window = self.Handle()
-        page.AddAction("avatar-default", i18n.Tr("New Contact"), i18n.Tr("Add someone by hand"), fn() void capture($window) { window.newContact() })
+        page.AddAction("avatar-default", i18n.TrIn("singularity-contacts", "New Contact"), i18n.TrIn("singularity-contacts", "Add someone by hand"), fn() void capture($window) { window.newContact() })
     }
 
     fn addImportAction(self, page sinty.WelcomePage) void {
         const window = self.Handle()
-        page.AddAction("text-x-vcard", i18n.Tr("Import"), i18n.Tr("Contacts from a vCard file"), fn() void capture($window) { window.ImportFile() })
+        page.AddAction("text-x-vcard", i18n.TrIn("singularity-contacts", "Import"), i18n.TrIn("singularity-contacts", "Contacts from a vCard file"), fn() void capture($window) { window.ImportFile() })
     }
 
     fn addAccountsAction(self, page sinty.WelcomePage) void {
         const window = self.Handle()
-        page.AddAction("network-workgroup", i18n.Tr("Online Accounts"), i18n.Tr("Show the contacts of Google, Nextcloud and more"),
+        page.AddAction("network-workgroup", i18n.TrIn("singularity-contacts", "Online Accounts"), i18n.TrIn("singularity-contacts", "Show the contacts of Google, Nextcloud and more"),
             fn() void capture($window) { window.openAccounts() })
     }
 
@@ -379,8 +373,8 @@ struct ContactsWindow {
 
     fn emptyState(self) sit.WidgetRef {
         if self.query() != "" {
-            const none = sinty.NewStatusPage("system-search", i18n.Tr("No Contacts Found"), i18n.Tr("No contacts match your search."))
-            const clear = sit.NewButtonWithLabel(i18n.Tr("Clear Search"))
+            const none = sinty.NewStatusPage("system-search", i18n.TrIn("singularity-contacts", "No Contacts Found"), i18n.TrIn("singularity-contacts", "No contacts match your search."))
+            const clear = sit.NewButtonWithLabel(i18n.TrIn("singularity-contacts", "Clear Search"))
             clear.SetHalign(.Center)
             clear.AddCssClass("pill")
             clear.AddCssClass("suggested-action")
@@ -390,18 +384,18 @@ struct ContactsWindow {
             return none.Root.AsWidget()
         }
         if self.source() == "favorites" {
-            const page = self.sectionPage(i18n.Tr("Favorites"), i18n.Tr("Mark people you contact often with the star"))
+            const page = self.sectionPage(i18n.TrIn("singularity-contacts", "Favorites"), i18n.TrIn("singularity-contacts", "Mark people you contact often with the star"))
             const window = self.Handle()
-            page.AddAction("x-office-addressbook", i18n.Tr("All Contacts"), i18n.Tr("Pick someone to mark as a favorite"),
+            page.AddAction("x-office-addressbook", i18n.TrIn("singularity-contacts", "All Contacts"), i18n.TrIn("singularity-contacts", "Pick someone to mark as a favorite"),
                 fn() void capture($window) { window.selectSource("all") })
             self.addNewAction(page)
             return page.Root.AsWidget()
         }
         const title = match BookOf(self.source()) {
             Some(book): text.Copy(book.Name)
-            None: i18n.Tr("All Contacts")
+            None: i18n.TrIn("singularity-contacts", "All Contacts")
         }
-        const page = self.sectionPage(title, i18n.Tr("No contacts here yet"))
+        const page = self.sectionPage(title, i18n.TrIn("singularity-contacts", "No contacts here yet"))
         self.addNewAction(page)
         self.addImportAction(page)
         self.addAccountsAction(page)
@@ -412,11 +406,11 @@ struct ContactsWindow {
         const editing = self.editing()
         const current = self.Current()
         const has = current.IsSome()
-        self.edit.SetVisible(!editing && has)
+        self.pencil.SetVisible(!editing && has)
         self.more.SetVisible(!editing && has)
         self.save.SetVisible(editing)
         self.cancel.SetVisible(editing)
-        self.search.AsWidget().SetVisible(!editing)
+        self.search.Root.SetVisible(!editing)
         self.create.SetVisible(!editing)
         const actions = texts.Split("edit,delete,favorite,copy-text,save-vcard", 44)
         var index = 0
@@ -478,7 +472,7 @@ struct ContactsWindow {
                 self.setCurrent(.Some($saved))
                 self.rebuild()
             }
-            Err(problem): self.ShowError(i18n.Tr("Could Not Save the Contact"), problem)
+            Err(problem): self.ShowError(i18n.TrIn("singularity-contacts", "Could Not Save the Contact"), problem)
         }
     }
 
@@ -543,7 +537,7 @@ struct ContactsWindow {
     fn openAccounts(self) void {
         match sinty.OpenShellSettings("accounts") {
             Ok: {}
-            Err(problem): self.ShowError(i18n.Tr("Settings Are Not Available"), problem)
+            Err(problem): self.ShowError(i18n.TrIn("singularity-contacts", "Settings Are Not Available"), problem)
         }
     }
 
@@ -557,19 +551,19 @@ struct ContactsWindow {
         const stop = fn() void capture(host, $stopped) { StopTogether(host, stopped) }
         const shared = book.Kind == .Shared
         if shared {
-            menu.AddItem(i18n.Tr("Leave Shared Address Book"), "process-stop-symbolic", $stop)
+            menu.AddItem(i18n.TrIn("singularity-contacts", "Leave Shared Address Book"), "process-stop-symbolic", $stop)
         } else {
             match TogetherFor(id) {
                 Some(live): {
-                    menu.AddItem(i18n.Tr("Invite More People…"), "system-users-symbolic", fn() void capture($live, place) { InviteTogether(live, place) })
-                    menu.AddItem(i18n.Tr("Stop Sharing Live"), "process-stop-symbolic", $stop)
+                    menu.AddItem(i18n.TrIn("singularity-contacts", "Invite More People…"), "system-users-symbolic", fn() void capture($live, place) { InviteTogether(live, place) })
+                    menu.AddItem(i18n.TrIn("singularity-contacts", "Stop Sharing Live"), "process-stop-symbolic", $stop)
                 }
                 None: {
                     discard stop
-                    const open = book.Clone()
-                    menu.AddItem(i18n.Tr("Share Live…"), "system-users-symbolic", fn() void capture(host, $open, place) { ShareLive(host, open, false, place) })
+                    const opened = book.Clone()
+                    menu.AddItem(i18n.TrIn("singularity-contacts", "Share Live…"), "system-users-symbolic", fn() void capture(host, $opened, place) { ShareLive(host, opened, false, place) })
                     const viewed = book.Clone()
-                    menu.AddItem(i18n.Tr("Share Live to View…"), "system-users-symbolic", fn() void capture(host, $viewed, place) { ShareLive(host, viewed, true, place) })
+                    menu.AddItem(i18n.TrIn("singularity-contacts", "Share Live to View…"), "system-users-symbolic", fn() void capture(host, $viewed, place) { ShareLive(host, viewed, true, place) })
                 }
             }
         }
@@ -589,16 +583,16 @@ struct ContactsWindow {
         }
         menu.Popover.SetPosition(.Bottom)
         const starred = self.Handle()
-        menu.AddItem(if contact.Favorite { i18n.Tr("Remove from Favorites") } else { i18n.Tr("Add to Favorites") },
+        menu.AddItem(if contact.Favorite { i18n.TrIn("singularity-contacts", "Remove from Favorites") } else { i18n.TrIn("singularity-contacts", "Add to Favorites") },
             if contact.Favorite { "non-starred-symbolic" } else { "starred-symbolic" }, fn() void capture($starred) { starred.toggleFavorite() })
         const copied = self.Handle()
-        menu.AddItem(i18n.Tr("Copy as Text"), "edit-copy-symbolic", fn() void capture($copied) { copied.copyText() })
+        menu.AddItem(i18n.TrIn("singularity-contacts", "Copy as Text"), "edit-copy-symbolic", fn() void capture($copied) { copied.copyText() })
         const exported = self.Handle()
-        menu.AddItem(i18n.Tr("Save as vCard…"), "document-save-symbolic", fn() void capture($exported) { exported.saveCurrent() })
+        menu.AddItem(i18n.TrIn("singularity-contacts", "Save as vCard…"), "document-save-symbolic", fn() void capture($exported) { exported.saveCurrent() })
         self.addMoves(menu, contact)
         menu.AddSeparator()
         const deleted = self.Handle()
-        menu.AddStyledItem(i18n.Tr("Delete"), "user-trash-symbolic", "destructive-action", fn() void capture($deleted) { deleted.deleteCurrent() })
+        menu.AddStyledItem(i18n.TrIn("singularity-contacts", "Delete"), "user-trash-symbolic", "destructive-action", fn() void capture($deleted) { deleted.deleteCurrent() })
         UnparentWhenClosed(menu)
         menu.Popup()
     }
@@ -610,7 +604,7 @@ struct ContactsWindow {
             if !text.Equal(book.Id, contact.SourceId) && !book.ReadOnly { targets.Push(book.Clone()) }
         })
         if targets.Len() == 0 return
-        const moves = menu.AddSubmenu(i18n.Tr("Move To"), "folder-symbolic")
+        const moves = menu.AddSubmenu(i18n.TrIn("singularity-contacts", "Move To"), "folder-symbolic")
         const window = self.Handle()
         targets.Each(fn(index i32, book AddressBook) void capture(moves, window, contact) {
             discard index
@@ -632,7 +626,7 @@ struct ContactsWindow {
         copy.Href = ""
         copy.Etag = ""
         const saved = SaveContact(target, copy) else problem {
-            self.ShowError(i18n.Tr("Could Not Move the Contact"), problem)
+            self.ShowError(i18n.TrIn("singularity-contacts", "Could Not Move the Contact"), problem)
             return
         }
         match RemoveContact(contact.SourceId, contact) {
@@ -640,7 +634,7 @@ struct ContactsWindow {
                 self.setCurrent(.Some($saved))
                 self.rebuild()
             }
-            Err(problem): self.ShowError(i18n.Tr("Could Not Move the Contact"), problem)
+            Err(problem): self.ShowError(i18n.TrIn("singularity-contacts", "Could Not Move the Contact"), problem)
         }
     }
 
@@ -650,11 +644,11 @@ struct ContactsWindow {
         const shown = contact.DisplayName()
         const book = match BookOf(contact.SourceId) {
             Some(found): found.FullName()
-            None: i18n.Tr("this address book")
+            None: i18n.TrIn("singularity-contacts", "this address book")
         }
         const dialog = sinty.NewConfirmDialog(self.App.Window,
-            i18n.Fill1(i18n.Tr("Delete %s?"), if shown != "" { shown } else { i18n.Tr("this contact") }), "user-trash-symbolic",
-            i18n.Fill1(i18n.Tr("The contact is removed from %s."), book), i18n.Tr("Delete"), .Destructive)
+            i18n.Fill1(i18n.TrIn("singularity-contacts", "Delete %s?"), if shown != "" { shown } else { i18n.TrIn("singularity-contacts", "this contact") }), "user-trash-symbolic",
+            i18n.Fill1(i18n.TrIn("singularity-contacts", "The contact is removed from %s."), book), i18n.TrIn("singularity-contacts", "Delete"), .Destructive)
         const window = self.Handle()
         dialog.OnResponse(fn(answer sinty.ConfirmResponse) void capture($window, $contact) {
             match answer {
@@ -682,7 +676,7 @@ struct ContactsWindow {
                 self.setCurrent(.None)
                 self.rebuild()
             }
-            Err(problem): self.ShowError(i18n.Tr("Could Not Delete the Contact"), problem)
+            Err(problem): self.ShowError(i18n.TrIn("singularity-contacts", "Could Not Delete the Contact"), problem)
         }
     }
 
@@ -766,16 +760,34 @@ struct windowState {
 @threadlocal
 var windows col.Map<windowState> = col.NewMap<windowState>()
 
+fn copyEditor(editor Option<Editor>) Option<Editor> {
+    match editor {
+        Some(found): .Some(found.Handle())
+        None: .None
+    }
+}
+
+fn copyContact(contact Option<contacts.Contact>) Option<contacts.Contact> {
+    match contact {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+fn copyWindow(window Option<ContactsWindow>) Option<ContactsWindow> {
+    match window {
+        Some(found): .Some(found.Handle())
+        None: .None
+    }
+}
+
 /// Finds the Contacts window behind a native window.
 fn WindowOf(window sit.Window) Option<ContactsWindow> {
     const key = sinty.WidgetKey(window)
     var found Option<ContactsWindow> = .None
     windows.With(fn(all col.Map<windowState>) void capture(key, &found) {
         discard all.Visit(key, fn(state windowState) void capture(&found) {
-            match state.window {
-                Some(known): { found = .Some(known.Handle()) }
-                None: {}
-            }
+            found = copyWindow(state.window)
         })
     })
     found
@@ -794,8 +806,8 @@ fn initialOf(contact contacts.Contact) String {
     const plain = gio.Utf8NormalizeNfd(name)
     const rune = texts.RuneAt(plain, 0)
     if !texts.IsLetter(rune.Code) return "#"
-    const letter = gio.Utf8NormalizeNfd(gio.Utf8Strup(texts.Slice(plain, 0, rune.Size)))
-    texts.Slice(letter, 0, texts.RuneAt(letter, 0).Size)
+    const letter = gio.Utf8NormalizeNfd(gio.Utf8Strup(texts.Slice(plain, 0, rune.Width)))
+    texts.Slice(letter, 0, texts.RuneAt(letter, 0).Width)
 }
 
 fn buildMain(list sit.ListBox, status sit.Label, detail sit.ScrolledWindow) sit.Box {
@@ -828,7 +840,7 @@ fn buildMain(list sit.ListBox, status sit.Label, detail sit.ScrolledWindow) sit.
 
 /// Builds a window of Contacts.
 fn NewContactsWindow(host sinty.AppHost) ContactsWindow {
-    const app = host.NewWindow(i18n.Tr("Contacts"), 1060, 720)
+    const app = host.NewWindow(i18n.TrIn("singularity-contacts", "Contacts"), 1060, 720)
     const key = sinty.WidgetKey(app.Window)
     windows.Edit(fn(&all col.Map<windowState>) void capture(key) {
         all.Set(key, windowState {
@@ -846,43 +858,44 @@ fn NewContactsWindow(host sinty.AppHost) ContactsWindow {
     list.SetSelectionMode(.Single)
     const status = sit.NewLabel("")
     const detail = sit.NewScrolledWindow()
-    const welcome = sinty.NewWelcomePage("dev.sinty.contacts", i18n.Tr("Contacts"),
-        i18n.Tr("The people you know, on this computer and in your online accounts"))
+    const welcome = sinty.NewWelcomePage("dev.sinty.contacts", i18n.TrIn("singularity-contacts", "Contacts"),
+        i18n.TrIn("singularity-contacts", "The people you know, on this computer and in your online accounts"))
     discard stack.AddNamed(welcome.Root, "welcome")
     discard stack.AddNamed(buildMain(list, status, detail), "main")
     app.SetContent(stack)
 
-    const search = app.AddBubbleSearch(i18n.Tr("Search Contacts"), fn(value String) void capture(key) {
-        withWindow(key, fn(window ContactsWindow) void capture(value) { window.typed(value) })
+    const typed = text.Copy(key)
+    const search = app.AddBubbleSearch(i18n.TrIn("singularity-contacts", "Search Contacts"), fn(value String) void capture($typed) {
+        withWindow(typed, fn(window ContactsWindow) void capture(value) { window.typed(value) })
     })
-    const create = bubble(app, key, "list-add-symbolic", i18n.Tr("New Contact (Ctrl+N)"), fn(window ContactsWindow) void { window.newContact() })
-    const edit = bubble(app, key, "document-edit-symbolic", i18n.Tr("Edit"), fn(window ContactsWindow) void { window.startEdit() })
-    const more = bubble(app, key, "view-more-symbolic", i18n.Tr("More"), fn(window ContactsWindow) void { window.showMore() })
-    const cancel = sinty.NewTextBubble(i18n.Tr("Cancel"))
-    discard cancel.OnClicked(fn() void capture(key) { withWindow(key, fn(window ContactsWindow) void { window.stopEdit(false) }) })
+    const create = bubble(app, key, "list-add-symbolic", i18n.TrIn("singularity-contacts", "New Contact (Ctrl+N)"), fn(window ContactsWindow) void { window.newContact() })
+    const pencil = bubble(app, key, "document-edit-symbolic", i18n.TrIn("singularity-contacts", "Edit"), fn(window ContactsWindow) void { window.startEdit() })
+    const more = bubble(app, key, "view-more-symbolic", i18n.TrIn("singularity-contacts", "More"), fn(window ContactsWindow) void { window.showMore() })
+    const cancel = sinty.NewTextBubble(i18n.TrIn("singularity-contacts", "Cancel"))
+    discard cancel.OnClicked(windowCall(key, fn(window ContactsWindow) void { window.stopEdit(false) }))
     app.AddBubble(cancel)
-    const save = sinty.NewSuggestedBubble(i18n.Tr("Done"))
-    discard save.OnClicked(fn() void capture(key) { withWindow(key, fn(window ContactsWindow) void { window.stopEdit(true) }) })
+    const save = sinty.NewSuggestedBubble(i18n.TrIn("singularity-contacts", "Done"))
+    discard save.OnClicked(windowCall(key, fn(window ContactsWindow) void { window.stopEdit(true) }))
     app.AddBubble(save)
 
     const window = ContactsWindow {
         App = app key = text.Copy(key) host = host sidebar = sidebar.Content stack = stack list = list
-        animator = sinty.NewListAnimator(list) detail = detail status = status search = search create = create edit = edit
+        animator = sinty.NewListAnimator(list) detail = detail status = status search = search create = create pencil = pencil
         more = more cancel = cancel save = save
     }
-    const kept = window.Handle()
-    window.change(fn(&state windowState) void capture($kept) { state.window = .Some($kept) })
+    window.change(fn(&state windowState) void capture(window) { state.window = .Some(window.Handle()) })
     window.addNewAction(welcome)
     window.addImportAction(welcome)
     window.addAccountsAction(welcome)
     connectList(window)
     addActions(window)
     window.syncBubbles()
-    const connection = OnLibraryChanged(fn() void capture(key) { withWindow(key, fn(window ContactsWindow) void { window.rebuild() }) })
+    const connection = OnLibraryChanged(windowCall(key, fn(window ContactsWindow) void { window.rebuild() }))
     window.change(fn(&state windowState) void capture(connection) { state.library = connection })
-    discard app.Window.OnDestroy(fn() void capture(connection, key) {
+    const gone = text.Copy(key)
+    discard app.Window.OnDestroy(fn() void capture(connection, $gone) {
         DisconnectLibrary(connection)
-        windows.Edit(fn(&all col.Map<windowState>) void capture(key) { discard all.Remove(key) })
+        windows.Edit(fn(&all col.Map<windowState>) void capture(gone) { discard all.Remove(gone) })
     })
     window.rebuild()
     window
@@ -892,14 +905,16 @@ fn withWindow(key String, use fn(ContactsWindow) void) void {
     var found Option<ContactsWindow> = .None
     windows.With(fn(all col.Map<windowState>) void capture(key, &found) {
         discard all.Visit(key, fn(state windowState) void capture(&found) {
-            match state.window {
-                Some(known): { found = .Some(known.Handle()) }
-                None: {}
-            }
+            found = copyWindow(state.window)
         })
     })
     const window = found else { return }
     use(window)
+}
+
+fn windowCall(key String, $use fn(ContactsWindow) void) fn() void {
+    const name = text.Copy(key)
+    fn() void capture($name, $use) { withWindow(name, use) }
 }
 
 fn bubble(app sinty.AppWindow, key String, icon String, tooltip String, $use fn(ContactsWindow) void) sit.Button {
@@ -908,21 +923,23 @@ fn bubble(app sinty.AppWindow, key String, icon String, tooltip String, $use fn(
 }
 
 fn connectList(window ContactsWindow) void {
-    const key = text.Copy(window.key)
-    window.list.SetFilterFunc(fn(row sit.ListBoxRow) bool capture(key) {
+    const filtered = text.Copy(window.key)
+    window.list.SetFilterFunc(fn(row sit.ListBoxRow) bool capture($filtered) {
         var shown = false
-        withWindow(key, fn(window ContactsWindow) void capture(row, &shown) {
+        withWindow(filtered, fn(window ContactsWindow) void capture(row, &shown) {
             const contact = window.contactOf(row) else { return }
             shown = window.accepts(contact)
         })
         shown
     })
-    window.list.SetHeaderFunc(fn(row sit.ListBoxRow, before sit.ListBoxRow) void capture(key) {
-        withWindow(key, fn(window ContactsWindow) void capture(row, before) { setLetter(window, row, before) })
+    const headed = text.Copy(window.key)
+    window.list.SetHeaderFunc(fn(row sit.ListBoxRow, before sit.ListBoxRow) void capture($headed) {
+        withWindow(headed, fn(window ContactsWindow) void capture(row, before) { setLetter(window, row, before) })
     })
-    discard window.list.OnRowSelected(fn(row sit.ListBoxRow) void capture(key) {
+    const chosen = text.Copy(window.key)
+    discard window.list.OnRowSelected(fn(row sit.ListBoxRow) void capture($chosen) {
         if !row.IsAlive() return
-        withWindow(key, fn(window ContactsWindow) void capture(row) { window.rowSelected(row) })
+        withWindow(chosen, fn(window ContactsWindow) void capture(row) { window.rowSelected(row) })
     })
 }
 
@@ -953,12 +970,12 @@ fn addAction(window ContactsWindow, name String, $use fn(ContactsWindow) void) v
 fn addActions(window ContactsWindow) void {
     addAction(window, "new", fn(window ContactsWindow) void { window.newContact() })
     addAction(window, "import", fn(window ContactsWindow) void { window.ImportFile() })
-    addAction(window, "export-all", fn(window ContactsWindow) void { window.ExportContacts(AllContacts(), i18n.Tr("Contacts")) })
+    addAction(window, "export-all", fn(window ContactsWindow) void { window.ExportContacts(AllContacts(), i18n.TrIn("singularity-contacts", "Contacts")) })
     addAction(window, "edit", fn(window ContactsWindow) void { window.startEdit() })
     addAction(window, "delete", fn(window ContactsWindow) void { window.deleteCurrent() })
     addAction(window, "find", fn(window ContactsWindow) void { window.search.GrabFocusEntry() })
     addAction(window, "refresh", fn(window ContactsWindow) void {
-        discard window.key
+        discard text.ByteLen(window.key)
         RefreshLibrary()
     })
     addAction(window, "copy-text", fn(window ContactsWindow) void { window.copyText() })

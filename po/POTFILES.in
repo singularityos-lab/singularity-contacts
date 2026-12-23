@@ -7,6 +7,6 @@ singularity-contacts/src/fieldlist.fn
 singularity-contacts/src/books.fn
 singularity-contacts/src/together.fn
 singularity-contacts/src/accountbook.fn
-singularity-contacts/src/avatar.fn
+widget/src/avatar.fn
 singularity-contacts/src/search.fn
-legacy/widget/favorites_widget.vala
+widget/src/favorites.fn

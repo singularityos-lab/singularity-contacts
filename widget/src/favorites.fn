@@ -85,14 +85,14 @@ fn newFavorites(size sinty.WidgetSize) sit.WidgetRef {
     empty.SetMarginStart(16)
     empty.SetMarginEnd(16)
     root.Append(empty)
-    const view = favorites { root = root grid = grid empty = empty wide = size.W tall = size.H }
+    const board = favorites { root = root grid = grid empty = empty wide = size.W tall = size.H }
     const key = sinty.WidgetKey(root)
     shown.Edit(fn(&all col.Map<favoritesState>) void capture(key) {
         all.Set(key, favoritesState { reload = 0 watches = col.NewVec<sinty.FileWatch>() })
     })
-    watchFolder(view, localDirectory())
-    watchFolder(view, cacheDirectory())
-    reload(view)
+    watchFolder(board, localDirectory())
+    watchFolder(board, cacheDirectory())
+    reload(board)
     discard root.OnDestroy(fn() void capture($key) {
         const taken = shown.Edit(fn(&all col.Map<favoritesState>) Option<favoritesState> capture(key) { all.Remove(key) })
         const state = taken else { return }
@@ -105,28 +105,28 @@ fn newFavorites(size sinty.WidgetSize) sit.WidgetRef {
     root.AsWidget()
 }
 
-fn watchFolder(view favorites, directory String) void {
-    const opened = sinty.WatchPath(directory, true, fn(path String, other String, event sinty.FileEvent) void capture(view) {
+fn watchFolder(board favorites, directory String) void {
+    const opened = sinty.WatchPath(directory, true, fn(path String, other String, event sinty.FileEvent) void capture(board) {
         discard path
         discard other
         discard event
-        scheduleReload(view)
+        scheduleReload(board)
     })
     const watch = opened else { return }
-    const key = sinty.WidgetKey(view.root)
+    const key = sinty.WidgetKey(board.root)
     shown.Edit(fn(&all col.Map<favoritesState>) void capture(key, watch) {
         discard all.Edit(key, fn(&state favoritesState) void capture(watch) { state.watches.Push(watch) })
     })
 }
 
-fn scheduleReload(view favorites) void {
-    const key = sinty.WidgetKey(view.root)
+fn scheduleReload(board favorites) void {
+    const key = sinty.WidgetKey(board.root)
     const waiting = setTimer(key, 0)
     if waiting != 0 { discard sit.RemoveSource(waiting) }
     const later = text.Copy(key)
-    const timer = sit.AddTimeout(sit.PriorityDefault(), 400, fn() bool capture(view, $later) {
+    const timer = sit.AddTimeout(sit.PriorityDefault(), 400, fn() bool capture(board, $later) {
         discard setTimer(later, 0)
-        reload(view)
+        reload(board)
         false
     })
     discard setTimer(key, timer)
@@ -165,21 +165,21 @@ fn readFolder(directory String, perFile bool, &list col.Vec<contacts.Contact>) v
     }
 }
 
-fn reload(view favorites) void {
-    if !view.root.IsAlive() return
+fn reload(board favorites) void {
+    if !board.root.IsAlive() return
     var list = col.NewVec<contacts.Contact>()
     readFolder(localDirectory(), false, &list)
     readFolder(cacheDirectory(), true, &list)
     list.Sort(fn(first contacts.Contact, second contacts.Contact) i32 { text.Compare(first.SortKey(), second.SortKey()) })
-    view.grid.RemoveAll()
-    const limit = view.wide * 2 * view.tall
+    board.grid.RemoveAll()
+    const limit = board.wide * 2 * board.tall
     var index = 0
     while index < list.Len() && index < limit {
-        view.grid.Append(contactButton(col.At(list, index), view.tall))
+        board.grid.Append(contactButton(col.At(list, index), board.tall))
         index += 1
     }
-    view.grid.SetVisible(index > 0)
-    view.empty.SetVisible(index == 0)
+    board.grid.SetVisible(index > 0)
+    board.empty.SetVisible(index == 0)
 }
 
 fn contactButton(contact contacts.Contact, tall i32) sit.Button {
@@ -206,10 +206,15 @@ fn openContact(key String) void {
     const bus = sinty.SessionBus() else { return }
     var values = sinty.NewVariantBuilder("av")
     values.Add(sinty.VariantBoxed(sinty.VariantText(key)))
-    const parameters = sinty.VariantTuple3(sinty.VariantText("show-contact"), values.End(), sinty.NewVariantBuilder("a{sv}").End())
+    const parameters = sinty.VariantTuple3(sinty.VariantText("show-contact"), values.End(), emptyDict())
     bus.Call("dev.sinty.contacts", "/dev/sinty/contacts", "org.freedesktop.Application", "ActivateAction", parameters, 5000,
         fn(reply Option<sinty.Variant>, problem String) void {
             discard reply
             if problem != "" { gio.Warning("singularity-contacts", "contacts widget: " + problem) }
         })
+}
+
+fn emptyDict() sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.End()
 }

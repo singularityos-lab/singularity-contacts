@@ -39,7 +39,8 @@ fn typesOf(line services.ContentLine) String {
         var at = 0
         var twice = false
         while at < known.Len() && !twice {
-            const other = col.At(known, at)
+            var other = ""
+            known.Visit(at, fn(value String) void capture(&other) { other = text.Copy(value) })
             if other == kind { twice = true }
             if !twice && text.Compare(other, kind) > 0 { break }
             at += 1
@@ -133,20 +134,20 @@ fn ReadAccountContacts(remote services.CalendarRemote) col.Vec<contacts.Contact>
 fn accountStatus(remote services.CalendarRemote) String {
     match sinty.AccountsManagerDefault().GetAccount(remote.AccountId) {
         Some(account): {
-            if !account.Healthy() return i18n.Tr("Sign in again in Settings")
+            if !account.Healthy() return i18n.TrIn("singularity-contacts", "Sign in again in Settings")
         }
         None: {}
     }
     const status = services.CalendarStatus(remote)
-    if status.Offline return i18n.Tr("Offline, changes will sync later")
-    if status.LastError != "" return i18n.Fill1(i18n.Tr("Could not sync: %s"), status.LastError)
+    if status.Offline return i18n.TrIn("singularity-contacts", "Offline, changes will sync later")
+    if status.LastError != "" return i18n.Fill1(i18n.TrIn("singularity-contacts", "Could not sync: %s"), status.LastError)
     ""
 }
 
 /// Describes the address book behind a synced collection.
 fn AccountBookOf(remote services.CalendarRemote) AddressBook {
     var book = AddressBook {
-        Id = AccountBookId(remote) Name = if remote.Name != "" { text.Copy(remote.Name) } else { i18n.Tr("Contacts") }
+        Id = AccountBookId(remote) Name = if remote.Name != "" { text.Copy(remote.Name) } else { i18n.TrIn("singularity-contacts", "Contacts") }
         Icon = "x-office-address-book-symbolic" ReadOnly = remote.ReadOnly Status = accountStatus(remote)
         AccountName = "" Kind = .Account
     }
@@ -166,7 +167,7 @@ fn accountKey(contact contacts.Contact) String {
 
 /// Stores a contact in a synced collection and returns it as saved.
 fn SaveToAccount(remote services.CalendarRemote, contact contacts.Contact) Result<contacts.Contact, String> {
-    if remote.ReadOnly return .Err(i18n.Tr("This address book is read-only."))
+    if remote.ReadOnly return .Err(i18n.TrIn("singularity-contacts", "This address book is read-only."))
     var saved = contact.Clone()
     if saved.Uid == "" { saved.Uid = gio.UuidStringRandom() }
     const key = accountKey(saved)
@@ -175,7 +176,7 @@ fn SaveToAccount(remote services.CalendarRemote, contact contacts.Contact) Resul
         None: ""
     }
     const card = ComposeCard(saved, previous)
-    if !services.PutCollectionItem(remote, key, card) return .Err(i18n.Tr("The contact was not saved"))
+    if !services.PutCollectionItem(remote, key, card) return .Err(i18n.TrIn("singularity-contacts", "The contact was not saved"))
     saved.SourceId = AccountBookId(remote)
     saved.Href = key
     .Ok($saved)
@@ -183,7 +184,7 @@ fn SaveToAccount(remote services.CalendarRemote, contact contacts.Contact) Resul
 
 /// Deletes a contact from a synced collection.
 fn RemoveFromAccount(remote services.CalendarRemote, contact contacts.Contact) Result<void, String> {
-    if remote.ReadOnly return .Err(i18n.Tr("This address book is read-only."))
-    if !services.RemoveCollectionItem(remote, accountKey(contact)) return .Err(i18n.Tr("The contact is still there"))
+    if remote.ReadOnly return .Err(i18n.TrIn("singularity-contacts", "This address book is read-only."))
+    if !services.RemoveCollectionItem(remote, accountKey(contact)) return .Err(i18n.TrIn("singularity-contacts", "The contact is still there"))
     .Ok
 }

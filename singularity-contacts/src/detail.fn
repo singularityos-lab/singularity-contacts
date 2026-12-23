@@ -5,6 +5,7 @@ import contactswidget
 import sinty
 import sinty.collections as col
 import sinty.i18n
+import sinty.services
 import sit
 import sit.gio as gio
 import std.bytes
@@ -33,19 +34,19 @@ fn copyButton(value String) sit.Button {
     const button = sit.NewButtonFromIconName("edit-copy-symbolic")
     button.AddCssClass("flat")
     button.SetValign(.Center)
-    button.SetTooltipText(i18n.Tr("Copy"))
+    button.SetTooltipText(i18n.TrIn("singularity-contacts", "Copy"))
     discard button.OnClicked(fn() void capture($copied, button) { button.GetClipboard().SetText(copied) })
     button
 }
 
 fn kindLabel(kind String) String {
-    if kind == "cell" return i18n.Tr("Mobile")
-    if kind == "work" return i18n.Tr("Work")
-    if kind == "home" return i18n.Tr("Home")
-    if kind == "fax" return i18n.Tr("Fax")
-    if kind == "pager" return i18n.Tr("Pager")
-    if kind == "main" return i18n.Tr("Main")
-    i18n.Tr("Other")
+    if kind == "cell" return i18n.TrIn("singularity-contacts", "Mobile")
+    if kind == "work" return i18n.TrIn("singularity-contacts", "Work")
+    if kind == "home" return i18n.TrIn("singularity-contacts", "Home")
+    if kind == "fax" return i18n.TrIn("singularity-contacts", "Fax")
+    if kind == "pager" return i18n.TrIn("singularity-contacts", "Pager")
+    if kind == "main" return i18n.TrIn("singularity-contacts", "Main")
+    i18n.TrIn("singularity-contacts", "Other")
 }
 
 fn launchLater(window sit.Window, uri String) fn() void {
@@ -106,7 +107,7 @@ fn FormatBirthday(birthday String) String {
     const now = gio.NewDateTimeNowLocal() else { return shown }
     const early = now.GetMonth() < month || (now.GetMonth() == month && now.GetDayOfMonth() < day)
     const age = now.GetYear() - year - (if early { 1 } else { 0 })
-    texts.Replace(texts.Replace(i18n.Tr("%s (%d years)"), "%s", shown), "%d", format.I32(age))
+    texts.Replace(texts.Replace(i18n.TrIn("singularity-contacts", "%s (%d years)"), "%s", shown), "%d", format.I32(age))
 }
 
 fn dateText(date gio.DateTime, pattern String) String {
@@ -156,11 +157,11 @@ methods ContactsWindow {
     }
 
     fn showNoContact(self) void {
-        const page = self.sectionPage(i18n.Tr("No Contact Selected"), i18n.Tr("Pick someone from the list to see their details"))
+        const page = self.sectionPage(i18n.TrIn("singularity-contacts", "No Contact Selected"), i18n.TrIn("singularity-contacts", "Pick someone from the list to see their details"))
         self.addNewAction(page)
         self.addImportAction(page)
         const search = self.search
-        page.AddAction("system-search", i18n.Tr("Search"), i18n.Tr("Find someone by name, email or phone"), fn() void capture(search) { search.GrabFocusEntry() })
+        page.AddAction("system-search", i18n.TrIn("singularity-contacts", "Search"), i18n.TrIn("singularity-contacts", "Find someone by name, email or phone"), fn() void capture(search) { search.GrabFocusEntry() })
         self.detail.SetChild(page.Root)
     }
 
@@ -173,7 +174,7 @@ methods ContactsWindow {
         self.addHub(box, contact)
         self.addMoreGroup(box, contact)
         if contact.Note != "" {
-            box.Append(sectionTitle(i18n.Tr("Notes")))
+            box.Append(sectionTitle(i18n.TrIn("singularity-contacts", "Notes")))
             const note = sit.NewLabel(contact.Note)
             note.SetWrap(true)
             note.SetXalign(0.0)
@@ -182,7 +183,7 @@ methods ContactsWindow {
             box.Append(note)
         }
         const book = BookOf(contact.SourceId) else { return }
-        const from = sit.NewLabel(i18n.Fill1(i18n.Tr("Saved in %s"), book.FullName()))
+        const from = sit.NewLabel(i18n.Fill1(i18n.TrIn("singularity-contacts", "Saved in %s"), book.FullName()))
         from.AddCssClass("dim-label")
         from.AddCssClass("caption")
         box.Append(from)
@@ -194,35 +195,35 @@ methods ContactsWindow {
         actions.SetHalign(.Center)
         const email = firstValue(contact.Emails)
         const phone = withoutSpaces(firstValue(contact.Phones))
-        if email != "" { actions.Append(actionPill("mail-send-symbolic", i18n.Tr("Email"), launchLater(window, "mailto:" + email))) }
+        if email != "" { actions.Append(actionPill("mail-send-symbolic", i18n.TrIn("singularity-contacts", "Email"), launchLater(window, "mailto:" + email))) }
         if sinty.MessagingInstalled() && (email != "" || phone != "") {
             const address = if email != "" { text.Copy(email) } else { text.Copy(phone) }
             const person = contact.DisplayName()
-            actions.Append(actionPill("chat-message-new-symbolic", i18n.Tr("Message"), fn() void capture($address, $person) {
+            actions.Append(actionPill("chat-message-new-symbolic", i18n.TrIn("singularity-contacts", "Message"), fn() void capture($address, $person) {
                 sinty.ComposeMessage(person, address, "")
             }))
         }
-        if phone != "" { actions.Append(actionPill("call-start-symbolic", i18n.Tr("Call"), launchLater(window, "tel:" + phone))) }
+        if phone != "" { actions.Append(actionPill("call-start-symbolic", i18n.TrIn("singularity-contacts", "Call"), launchLater(window, "tel:" + phone))) }
         const starred = self.Handle()
         const favorite = actionPill(if contact.Favorite { "starred-symbolic" } else { "non-starred-symbolic" },
-            if contact.Favorite { i18n.Tr("Favorite") } else { i18n.Tr("Add to Favorites") }, fn() void capture($starred) { starred.toggleFavorite() })
+            if contact.Favorite { i18n.TrIn("singularity-contacts", "Favorite") } else { i18n.TrIn("singularity-contacts", "Add to Favorites") }, fn() void capture($starred) { starred.toggleFavorite() })
         if contact.Favorite { favorite.AddCssClass("contacts-fav-on") }
         actions.Append(favorite)
         const sharing = self.Handle()
         const shared = contact.Clone()
-        actions.Append(actionPill("singularity-share-symbolic", i18n.Tr("Share"), fn() void capture($sharing, $shared) { sharing.shareContact(shared) }))
+        actions.Append(actionPill("singularity-share-symbolic", i18n.TrIn("singularity-contacts", "Share"), fn() void capture($sharing, $shared) { sharing.shareContact(shared) }))
         actions
     }
 
     fn addPhones(self, box sit.Box, contact contacts.Contact) void {
         if contact.Phones.Len() == 0 return
         const window = self.App.Window
-        const group = sinty.NewPreferencesGroup(i18n.Tr("Phone"))
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Phone"))
         contact.Phones.Each(fn(index i32, field contacts.Field) void capture(group, window) {
             discard index
             const row = sinty.NewActionRow(field.Value, kindLabel(field.Kind))
             row.AsWidget().AddCssClass("contacts-value-row")
-            row.AddSuffix(suffixButton("call-start-symbolic", i18n.Tr("Call"), launchLater(window, "tel:" + withoutSpaces(field.Value))))
+            row.AddSuffix(suffixButton("call-start-symbolic", i18n.TrIn("singularity-contacts", "Call"), launchLater(window, "tel:" + withoutSpaces(field.Value))))
             row.AddSuffix(copyButton(field.Value))
             group.AddRow(row.AsWidget())
         })
@@ -232,11 +233,11 @@ methods ContactsWindow {
     fn addEmails(self, box sit.Box, contact contacts.Contact) void {
         if contact.Emails.Len() == 0 return
         const window = self.App.Window
-        const group = sinty.NewPreferencesGroup(i18n.Tr("Email"))
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Email"))
         contact.Emails.Each(fn(index i32, field contacts.Field) void capture(group, window) {
             discard index
             const row = sinty.NewActionRow(field.Value, kindLabel(field.Kind))
-            row.AddSuffix(suffixButton("mail-send-symbolic", i18n.Tr("Send Email"), launchLater(window, "mailto:" + field.Value)))
+            row.AddSuffix(suffixButton("mail-send-symbolic", i18n.TrIn("singularity-contacts", "Send Email"), launchLater(window, "mailto:" + field.Value)))
             row.AddSuffix(copyButton(field.Value))
             group.AddRow(row.AsWidget())
         })
@@ -246,13 +247,13 @@ methods ContactsWindow {
     fn addAddresses(self, box sit.Box, contact contacts.Contact) void {
         if contact.Addresses.Len() == 0 return
         const window = self.App.Window
-        const group = sinty.NewPreferencesGroup(i18n.Tr("Address"))
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Address"))
         contact.Addresses.Each(fn(index i32, address contacts.PostalAddress) void capture(group, window) {
             discard index
             const content = address.Format()
             const row = sinty.NewActionRow(content, kindLabel(address.Kind))
             const place = "geo:0,0?q=" + gio.UriEscapeString(texts.Replace(content, "\n", ", "), "", false)
-            row.AddSuffix(suffixButton("mark-location-symbolic", i18n.Tr("Show on Map"), launchLater(window, place)))
+            row.AddSuffix(suffixButton("mark-location-symbolic", i18n.TrIn("singularity-contacts", "Show on Map"), launchLater(window, place)))
             row.AddSuffix(copyButton(content))
             group.AddRow(row.AsWidget())
         })
@@ -260,13 +261,12 @@ methods ContactsWindow {
     }
 
     fn addHub(self, box sit.Box, contact contacts.Contact) void {
-        discard self.key
         var mails = texts.NewList()
         contact.Emails.Each(fn(index i32, field contacts.Field) void capture(&mails) {
             discard index
             mails.Append(text.Copy(field.Value))
         })
-        const mail = sinty.NewPreferencesGroup(i18n.Tr("Recent Mail"))
+        const mail = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Recent Mail"))
         mail.Root.SetVisible(false)
         box.Append(mail.Root)
         const first = texts.Split(contact.DisplayName(), 32).At(0)
@@ -278,7 +278,7 @@ methods ContactsWindow {
             })
             mail.Root.SetVisible(recent.Len() > 0)
         })
-        const together = sinty.NewPreferencesGroup(i18n.Tr("Upcoming Together"))
+        const together = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "Upcoming Together"))
         together.Root.SetVisible(false)
         box.Append(together.Root)
         UpcomingTogether(mails, 60, fn(events col.Vec<EventRef>) void capture(together) {
@@ -294,15 +294,15 @@ methods ContactsWindow {
     fn addMoreGroup(self, box sit.Box, contact contacts.Contact) void {
         if contact.Urls.Len() == 0 && contact.Birthday == "" return
         const window = self.App.Window
-        const group = sinty.NewPreferencesGroup(i18n.Tr("More"))
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-contacts", "More"))
         contact.Urls.Each(fn(index i32, field contacts.Field) void capture(group, window) {
             discard index
-            const row = sinty.NewActionRow(field.Value, i18n.Tr("Website"))
+            const row = sinty.NewActionRow(field.Value, i18n.TrIn("singularity-contacts", "Website"))
             const link = if text.Contains(field.Value, "://") { text.Copy(field.Value) } else { "https://" + field.Value }
-            row.AddSuffix(suffixButton("web-browser-symbolic", i18n.Tr("Open"), launchLater(window, link)))
+            row.AddSuffix(suffixButton("web-browser-symbolic", i18n.TrIn("singularity-contacts", "Open"), launchLater(window, link)))
             group.AddRow(row.AsWidget())
         })
-        if contact.Birthday != "" { group.AddRow(sinty.NewActionRow(FormatBirthday(contact.Birthday), i18n.Tr("Birthday")).AsWidget()) }
+        if contact.Birthday != "" { group.AddRow(sinty.NewActionRow(FormatBirthday(contact.Birthday), i18n.TrIn("singularity-contacts", "Birthday")).AsWidget()) }
         box.Append(group.Root)
     }
 
@@ -310,12 +310,12 @@ methods ContactsWindow {
         const directory = gio.XdgUserCacheDir() + "/singularity/contacts-share"
         discard gio.MkdirWithParents(directory, 448)
         const shown = contact.DisplayName()
-        const name = texts.Replace(if shown != "" { shown } else { i18n.Tr("Contact") }, "/", "-")
+        const name = texts.Replace(if shown != "" { shown } else { i18n.TrIn("singularity-contacts", "Contact") }, "/", "-")
         const path = directory + "/" + name + ".vcf"
         match gio.FileSetContents(path, bytes.FromText(contacts.VCardSerialize(contact, true))) {
             Ok: {
                 discard gio.Chmod(path, 384)
-                sinty.ShareFiles(self.App.Window, sharedFiles(path))
+                discard services.ShareFiles(self.App.Window, sharedFiles(path))
             }
             Err(problem): gio.Warning("singularity-contacts", "Contacts: share failed: " + problem.Message)
         }
@@ -330,7 +330,7 @@ fn detailHead(contact contacts.Contact) sit.Box {
     avatar.Widget.SetHalign(.Center)
     head.Append(avatar.Widget)
     const shown = contact.DisplayName()
-    const name = sit.NewLabel(if shown != "" { shown } else { i18n.Tr("Unnamed") })
+    const name = sit.NewLabel(if shown != "" { shown } else { i18n.TrIn("singularity-contacts", "Unnamed") })
     name.AddCssClass("title-1")
     name.SetWrap(true)
     name.SetJustify(.Center)
@@ -351,8 +351,8 @@ fn mailRow(message MailRef, first String) sit.WidgetRef {
         Some(date): dateText(date, "%-d %b %Y")
         None: ""
     }
-    const row = sinty.NewActionRow(if message.Subject != "" { text.Copy(message.Subject) } else { i18n.Tr("No Subject") },
-        if message.FromThem { i18n.Fill2(i18n.Tr("From %s, %s"), first, when) } else { i18n.Fill1(i18n.Tr("You wrote, %s"), when) })
+    const row = sinty.NewActionRow(if message.Subject != "" { text.Copy(message.Subject) } else { i18n.TrIn("singularity-contacts", "No Subject") },
+        if message.FromThem { i18n.Fill2(i18n.TrIn("singularity-contacts", "From %s, %s"), first, when) } else { i18n.Fill1(i18n.TrIn("singularity-contacts", "You wrote, %s"), when) })
     row.AddSuffix(sit.NewImageFromIconName("go-next-symbolic"))
     const id = message.Id
     row.OnActivated(fn() void capture(id) {

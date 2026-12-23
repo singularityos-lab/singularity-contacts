@@ -40,7 +40,7 @@ struct AddressBook implements col.Cloner<AddressBook> {
     /// The name with the account it comes from.
     fn FullName(self) String {
         if self.AccountName == "" return text.Copy(self.Name)
-        i18n.Fill2(i18n.Tr("%s, %s"), self.Name, self.AccountName)
+        i18n.Fill2(i18n.TrIn("singularity-contacts", "%s, %s"), self.Name, self.AccountName)
     }
 }
 
@@ -52,11 +52,7 @@ struct bookEntry implements col.Cloner<bookEntry> {
 
     fn Clone(self) bookEntry {
         bookEntry {
-            book = self.book.Clone() list = col.CloneVec(self.list) stamp = text.Copy(self.stamp)
-            remote = match self.remote {
-                Some(found): .Some(found.Clone())
-                None: .None
-            }
+            book = self.book.Clone() list = col.CloneVec(self.list) stamp = text.Copy(self.stamp) remote = copyRemote(self.remote)
         }
     }
 }
@@ -234,7 +230,7 @@ fn ContactByKey(key String) Option<contacts.Contact> {
 
 fn localBook() AddressBook {
     AddressBook {
-        Id = "local" Name = i18n.Tr("On This Computer") Icon = "computer-symbolic" ReadOnly = false
+        Id = "local" Name = i18n.TrIn("singularity-contacts", "On This Computer") Icon = "computer-symbolic" ReadOnly = false
         Status = "" AccountName = "" Kind = .Local
     }
 }
@@ -416,14 +412,19 @@ fn saveLocal(contact contacts.Contact) Result<contacts.Contact, String> {
     .Ok($saved)
 }
 
+fn copyRemote(remote Option<services.CalendarRemote>) Option<services.CalendarRemote> {
+    match remote {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
 fn remoteOf(id String) Option<services.CalendarRemote> {
     library.With(fn(state libraryState) Option<services.CalendarRemote> capture(id) {
         const at = entryIndex(state, id)
         if at < 0 return .None
-        match col.At(state.entries, at).remote {
-            Some(found): .Some(found.Clone())
-            None: .None
-        }
+        const entry = col.At(state.entries, at)
+        copyRemote(entry.remote)
     })
 }
 
@@ -461,7 +462,7 @@ fn removeContact(book String, uid String) void {
 
 /// Saves a contact in a book and returns it with the identifiers it got.
 fn SaveContact(book String, contact contacts.Contact) Result<contacts.Contact, String> {
-    const target = BookOf(book) else { return .Err(i18n.Tr("The contact was not saved")) }
+    const target = BookOf(book) else { return .Err(i18n.TrIn("singularity-contacts", "The contact was not saved")) }
     match target.Kind {
         Local: {
             const saved = saveLocal(contact) else problem { return .Err($problem) }
@@ -470,7 +471,7 @@ fn SaveContact(book String, contact contacts.Contact) Result<contacts.Contact, S
             .Ok($saved)
         }
         Account: {
-            const remote = remoteOf(book) else { return .Err(i18n.Tr("The contact was not saved")) }
+            const remote = remoteOf(book) else { return .Err(i18n.TrIn("singularity-contacts", "The contact was not saved")) }
             SaveToAccount(remote, contact)
         }
         Shared: {

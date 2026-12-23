@@ -70,7 +70,7 @@ struct ContactsApp implements sinty.AppState<ContactsApp> {
 
     fn Search(&self, call sinty.SearchCall) void { AnswerSearch(self.host, call) }
 
-    fn SaveModel(&self) sinty.Variant { sinty.NewVariantBuilder("a{sv}").End() }
+    fn SaveModel(&self) sinty.Variant { emptyDict() }
 
     fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
         discard model
@@ -82,7 +82,7 @@ struct ContactsApp implements sinty.AppState<ContactsApp> {
     fn SaveWindow(&self, window sit.Window) sinty.Variant {
         match WindowOf(window) {
             Some(found): found.SaveMigration()
-            None: sinty.NewVariantBuilder("a{sv}").End()
+            None: emptyDict()
         }
     }
 
@@ -92,7 +92,7 @@ struct ContactsApp implements sinty.AppState<ContactsApp> {
             discard index
             const found = WindowOf(window) else { return }
             const path = found.MigrationFile()
-            if path != "" && !files.Contains(path) { files.Append(path) }
+            if path != "" && !files.Contains(path) { files.Append($path) }
         })
         files
     }
@@ -181,12 +181,12 @@ fn answerCollab(host sinty.AppHost, call sinty.Invocation, parameters sinty.Vari
             return
         }
         MainWindow(host).ImportParsed(list)
-        call.Return(sinty.NewVariantBuilder("()").End())
+        call.ReturnEmpty()
         return
     }
     const book = JoinTogether(host, parameters.At(0).Text(), parameters.At(1).Text(), parameters.At(2).Text(), parameters.At(3).Text(), parameters.At(4).Text())
     MainWindow(host).ShowBook(book)
-    call.Return(sinty.NewVariantBuilder("()").End())
+    call.ReturnEmpty()
 }
 
 fn addShortcuts(application sinty.Application) void {
@@ -211,43 +211,48 @@ fn contactsMenu() sit.Menu {
     const menu = sit.NewMenu()
     const file = sit.NewMenu()
     file.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("New Contact"), "win.new"),
-        sinty.NewMenuLine(i18n.Tr("Import…"), "win.import"),
-        sinty.NewMenuLine(i18n.Tr("Export All…"), "win.export-all")
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "New Contact"), "win.new"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Import…"), "win.import"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Export All…"), "win.export-all")
     ]))
-    file.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Save Contact as vCard…"), "win.save-vcard")]))
+    file.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Save Contact as vCard…"), "win.save-vcard")]))
     file.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Close Window"), "win.close"),
-        sinty.NewMenuLine(i18n.Tr("Quit"), "app.quit")
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Close Window"), "win.close"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Quit"), "app.quit")
     ]))
-    menu.AppendSubmenu(.Some(i18n.Tr("File")), file)
+    menu.AppendSubmenu(.Some(i18n.TrIn("singularity-contacts", "File")), file)
     const editing = sit.NewMenu()
-    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Copy as Text"), "win.copy-text")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Copy as Text"), "win.copy-text")]))
     editing.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Edit Contact"), "win.edit"),
-        sinty.NewMenuLine(i18n.Tr("Favorite"), "win.favorite"),
-        sinty.NewMenuLine(i18n.Tr("Delete Contact…"), "win.delete")
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Edit Contact"), "win.edit"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Favorite"), "win.favorite"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Delete Contact…"), "win.delete")
     ]))
-    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Find"), "win.find")]))
-    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Settings"), "app.settings")]))
-    menu.AppendSubmenu(.Some(i18n.Tr("Edit")), editing)
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Find"), "win.find")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Settings"), "app.settings")]))
+    menu.AppendSubmenu(.Some(i18n.TrIn("singularity-contacts", "Edit")), editing)
     const shown = sit.NewMenu()
     shown.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("All Contacts"), "win.source::all"),
-        sinty.NewMenuLine(i18n.Tr("Favorites"), "win.source::favorites")
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "All Contacts"), "win.source::all"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Favorites"), "win.source::favorites")
     ]))
-    shown.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Toggle Sidebar"), "win.toggle-sidebar")]))
+    shown.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Toggle Sidebar"), "win.toggle-sidebar")]))
     shown.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Refresh Online Contacts"), "win.refresh"),
-        sinty.NewMenuLine(i18n.Tr("Online Accounts"), "win.online-accounts")
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Refresh Online Contacts"), "win.refresh"),
+        sinty.NewMenuLine(i18n.TrIn("singularity-contacts", "Online Accounts"), "win.online-accounts")
     ]))
-    menu.AppendSubmenu(.Some(i18n.Tr("View")), shown)
+    menu.AppendSubmenu(.Some(i18n.TrIn("singularity-contacts", "View")), shown)
     menu
 }
 
 fn main(args [String]) i32 {
     i18n.SetLocale("singularity-contacts", i18n.ProgramLocaleDirectory())
-    sinty.RunApp<ContactsApp>(appId(), "singularity-contacts", i18n.Tr("Contacts"), true, args, fn(host sinty.AppHost) ContactsApp {
+    sinty.RunApp<ContactsApp>(appId(), "singularity-contacts", i18n.TrIn("singularity-contacts", "Contacts"), true, args, fn(host sinty.AppHost) ContactsApp {
         ContactsApp { host = host pendingNew = false }
     })
+}
+
+fn emptyDict() sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.End()
 }

@@ -39,7 +39,7 @@ fn wordsOfArray(&arguments json.Members, key String) texts.List {
                 const item = list.PopFront() else { break }
                 const written = json.TextOf(item) else { continue }
                 const word = texts.Trim(written)
-                if word != "" { words.Append(word) }
+                if word != "" { words.Append($word) }
             }
         }
         _: {}
@@ -315,12 +315,32 @@ fn deleteOne(&arguments json.Members) Result<String, intentProblem> {
     .Ok(out.Text())
 }
 
-fn answerWhenReady(host sinty.AppHost, call sinty.AgentCall, work fn(&json.Members) Result<String, intentProblem>) void {
+enum readyWork {
+    Search
+    Get
+    Add
+    Update
+    Restore
+    Delete
+}
+
+fn runReady(work readyWork, &arguments json.Members) Result<String, intentProblem> {
+    match work {
+        Search: searchBooks(&arguments)
+        Get: getOne(&arguments)
+        Add: addOne(&arguments)
+        Update: updateOne(&arguments)
+        Restore: restoreOne(&arguments)
+        Delete: deleteOne(&arguments)
+    }
+}
+
+fn answerWhenReady(host sinty.AppHost, call sinty.AgentCall, work readyWork) void {
     const waiting = sinty.KeepAgentCall(call)
     host.Hold()
     WhenReady(5000, fn() void capture(host, $waiting, work) {
         var arguments = json.MembersOf(sinty.AgentArguments(waiting))
-        match work(&arguments) {
+        match runReady(work, &arguments) {
             Ok(reply): sinty.ReplyIntent(waiting, reply)
             Err(problem): sinty.FailIntent(waiting, problem.failure, problem.message)
         }
@@ -330,9 +350,9 @@ fn answerWhenReady(host sinty.AppHost, call sinty.AgentCall, work fn(&json.Membe
 
 fn addReadyIntent(
     host sinty.AppHost, name String, description String, schema String, risk sinty.IntentRisk,
-    $work fn(&json.Members) Result<String, intentProblem>
+    work readyWork
 ) void {
-    host.AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture(host, $work) { answerWhenReady(host, call, work) })
+    host.AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture(host, work) { answerWhenReady(host, call, work) })
 }
 
 /// Adds what other programs can ask Contacts to do.
@@ -342,17 +362,17 @@ fn InstallIntents(host sinty.AppHost) void {
     addReadyIntent(host, "contacts_search",
         "Find contacts by name, organization, phone digits, email, address or note. An empty query lists everyone.",
         "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"favorites\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"}}}",
-        .Read, searchBooks)
+        .Read, .Search)
     addReadyIntent(host, "contacts_get", "Every detail of one contact, by id or exact name.",
-        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Read, getOne)
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Read, .Get)
     addReadyIntent(host, "contacts_add",
         "Create a contact in an address book (this computer unless book is given). A vcard brings back a deleted contact.",
-        "{\"type\":\"object\",\"properties\":{" + fieldSchema() + ",\"book\":{\"type\":\"string\"},\"vcard\":{\"type\":\"string\"}}}", .Undoable, addOne)
+        "{\"type\":\"object\",\"properties\":{" + fieldSchema() + ",\"book\":{\"type\":\"string\"},\"vcard\":{\"type\":\"string\"}}}", .Undoable, .Add)
     addReadyIntent(host, "contacts_update", "Change fields of a contact. phones and emails replace the whole list.",
-        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}," + fieldSchema() + "},\"required\":[\"id\"]}", .Undoable, updateOne)
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}," + fieldSchema() + "},\"required\":[\"id\"]}", .Undoable, .Update)
     addReadyIntent(host, "contacts_restore", "Put a contact back as it was, from the previous_vcard a contacts_update returned.",
         "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"vcard\":{\"type\":\"string\"}},\"required\":[\"id\",\"vcard\"]}",
-        .Undoable, restoreOne)
+        .Undoable, .Restore)
     addReadyIntent(host, "contacts_delete", "Delete a contact. The answer carries its vCard so contacts_add can bring it back.",
-        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Undoable, deleteOne)
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Undoable, .Delete)
 }
