@@ -1,0 +1,189 @@
+package main
+
+import contacts
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.services as services
+import sit.gio as gio
+import std.text
+import texts
+
+fn managedLines() texts.List {
+    texts.Split("FN,N,NICKNAME,ORG,TITLE,TEL,EMAIL,URL,ADR,BDAY,NOTE,CATEGORIES,PHOTO,REV,X-SINGULARITY-FAVORITE", 44)
+}
+
+fn keptLines() texts.List { texts.Split("VERSION,UID,PRODID", 44) }
+
+fn matchedLines() texts.List { texts.Split("TEL,EMAIL,URL,ADR", 44) }
+
+/// The identifier of the address book behind a synced collection.
+fn AccountBookId(remote services.CalendarRemote) String {
+    const hash = gio.ComputeChecksumForString(.Sha1, remote.Id())
+    "account-" + remote.AccountId + "-" + texts.Slice(hash, 0, 12)
+}
+
+fn typesOf(line services.ContentLine) String {
+    const kinds = match line.Param("TYPE") {
+        Some(found): gio.Utf8Strdown(found)
+        None: ""
+    }
+    const parts = texts.Split(kinds, 44)
+    var known = col.NewVec<String>()
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.Trim(parts.At(index))
+        index += 1
+        const kind = if part == "mobile" || part == "iphone" { "cell" } else { text.Copy(part) }
+        if kind == "" || kind == "internet" || kind == "voice" || kind == "pref" || kind == "other" { continue }
+        var at = 0
+        var twice = false
+        while at < known.Len() && !twice {
+            const other = col.At(known, at)
+            if other == kind { twice = true }
+            if !twice && text.Compare(other, kind) > 0 { break }
+            at += 1
+        }
+        if !twice { known.Insert(at, $kind) }
+    }
+    var list = texts.NewList()
+    known.Each(fn(at i32, kind String) void capture(&list) {
+        discard at
+        list.Append(text.Copy(kind))
+    })
+    texts.Join(list, ",")
+}
+
+fn sameLine(first services.ContentLine, second services.ContentLine) bool {
+    first.Name == second.Name && texts.Trim(first.Text()) == texts.Trim(second.Text()) && typesOf(first) == typesOf(second)
+}
+
+/// Writes a contact over the card a server holds, keeping every line this app does not understand.
+fn ComposeCard(contact contacts.Contact, previous String) String {
+    const fresh = contacts.VCardSerialize(contact, true)
+    if previous == "" return fresh
+    const oldCard = services.ComponentParse(previous) else { return fresh }
+    const newCard = services.ComponentParse(fresh) else { return fresh }
+    if oldCard.Name != "VCARD" return fresh
+    const keepPhoto = contacts.VCardParseOne(previous).Photo == "" && contact.Photo == ""
+    const kept = keptLines()
+    const matched = matchedLines()
+    var replaced = managedLines()
+    newCard.Lines.Each(fn(index i32, line services.ContentLine) void capture(kept, &replaced) {
+        discard index
+        if !kept.Contains(line.Name) { replaced.Append(text.Copy(line.Name)) }
+    })
+    var result = col.NewVec<services.ContentLine>()
+    oldCard.Lines.Each(fn(index i32, line services.ContentLine) void capture(replaced, keepPhoto, &result) {
+        discard index
+        const photo = line.Name == "PHOTO"
+        if photo && keepPhoto {
+            result.Push(line.Clone())
+            return
+        }
+        if !replaced.Contains(line.Name) { result.Push(line.Clone()) }
+    })
+    var left = col.CloneVec(oldCard.Lines)
+    var index = 0
+    while index < newCard.Lines.Len() {
+        const line = col.At(newCard.Lines, index)
+        index += 1
+        if kept.Contains(line.Name) {
+            if oldCard.GetLine(line.Name).IsNone() { result.Push(line.Clone()) }
+            continue
+        }
+        if line.Name == "PHOTO" && keepPhoto { continue }
+        var at = -1
+        if matched.Contains(line.Name) {
+            var look = 0
+            while look < left.Len() && at < 0 {
+                if sameLine(col.At(left, look), line) { at = look }
+                look += 1
+            }
+        }
+        if at < 0 {
+            result.Push(line.Clone())
+            continue
+        }
+        result.Push(col.At(left, at))
+        discard left.RemoveAt(at)
+    }
+    var merged = oldCard.Clone()
+    merged.Lines = result
+    merged.ToText()
+}
+
+/// Reads the contacts of a synced collection.
+fn ReadAccountContacts(remote services.CalendarRemote) col.Vec<contacts.Contact> {
+    const id = AccountBookId(remote)
+    const items = services.AccountCalendarItems(remote)
+    var list = col.NewVec<contacts.Contact>()
+    items.Each(fn(index i32, item services.CalendarItem) void capture(id, &list) {
+        discard index
+        if !text.Contains(item.Data, "BEGIN:VCARD") return
+        var contact = contacts.VCardParseOne(item.Data)
+        contact.SourceId = text.Copy(id)
+        contact.Href = text.Copy(item.Uid)
+        contact.Etag = text.Copy(item.Etag)
+        list.Push($contact)
+    })
+    list
+}
+
+fn accountStatus(remote services.CalendarRemote) String {
+    match sinty.AccountsManagerDefault().GetAccount(remote.AccountId) {
+        Some(account): {
+            if !account.Healthy() return i18n.Tr("Sign in again in Settings")
+        }
+        None: {}
+    }
+    const status = services.CalendarStatus(remote)
+    if status.Offline return i18n.Tr("Offline, changes will sync later")
+    if status.LastError != "" return i18n.Fill1(i18n.Tr("Could not sync: %s"), status.LastError)
+    ""
+}
+
+/// Describes the address book behind a synced collection.
+fn AccountBookOf(remote services.CalendarRemote) AddressBook {
+    var book = AddressBook {
+        Id = AccountBookId(remote) Name = if remote.Name != "" { text.Copy(remote.Name) } else { i18n.Tr("Contacts") }
+        Icon = "x-office-address-book-symbolic" ReadOnly = remote.ReadOnly Status = accountStatus(remote)
+        AccountName = "" Kind = .Account
+    }
+    match sinty.AccountsManagerDefault().GetAccount(remote.AccountId) {
+        Some(account): {
+            book.AccountName = account.DisplayName()
+            book.Icon = account.SymbolicIconName()
+        }
+        None: {}
+    }
+    book
+}
+
+fn accountKey(contact contacts.Contact) String {
+    if contact.Href != "" { text.Copy(contact.Href) } else { text.Copy(contact.Uid) }
+}
+
+/// Stores a contact in a synced collection and returns it as saved.
+fn SaveToAccount(remote services.CalendarRemote, contact contacts.Contact) Result<contacts.Contact, String> {
+    if remote.ReadOnly return .Err(i18n.Tr("This address book is read-only."))
+    var saved = contact.Clone()
+    if saved.Uid == "" { saved.Uid = gio.UuidStringRandom() }
+    const key = accountKey(saved)
+    const previous = match services.CollectionItem(remote, key) {
+        Some(item): text.Copy(item.Data)
+        None: ""
+    }
+    const card = ComposeCard(saved, previous)
+    if !services.PutCollectionItem(remote, key, card) return .Err(i18n.Tr("The contact was not saved"))
+    saved.SourceId = AccountBookId(remote)
+    saved.Href = key
+    .Ok($saved)
+}
+
+/// Deletes a contact from a synced collection.
+fn RemoveFromAccount(remote services.CalendarRemote, contact contacts.Contact) Result<void, String> {
+    if remote.ReadOnly return .Err(i18n.Tr("This address book is read-only."))
+    if !services.RemoveCollectionItem(remote, accountKey(contact)) return .Err(i18n.Tr("The contact is still there"))
+    .Ok
+}

@@ -1,0 +1,215 @@
+package contactswidget
+
+import contacts
+import sinty
+import sinty.collections as col
+import sit
+import sit.gio as gio
+import std.fs
+import std.text
+import texts
+
+fn words(message String) String { gio.Dgettext("singularity-contacts", message) }
+
+fn sizes() col.Vec<sinty.WidgetSize> {
+    var list = col.NewVec<sinty.WidgetSize>()
+    list.Push(sinty.NewWidgetSize(2, 1))
+    list.Push(sinty.NewWidgetSize(2, 2))
+    list.Push(sinty.NewWidgetSize(4, 1))
+    list.Push(sinty.NewWidgetSize(4, 2))
+    list
+}
+
+/// Offers the starred contacts to the overview.
+fn NewFavoritesProvider() sinty.OverviewWidgetProvider {
+    sinty.NewOverviewWidgetProvider("contacts.favorites", "dev.sinty.contacts", words("Favorite Contacts"), "starred-symbolic", sizes(),
+        fn(instance String, size sinty.WidgetSize, $config Option<sinty.Variant>) sit.WidgetRef {
+            discard instance
+            discard config
+            newFavorites(size)
+        },
+        fn(instance String) void { discard instance },
+        fn(instance String) bool {
+            discard instance
+            false
+        })
+}
+
+struct favorites {
+    root sit.Box
+    grid sit.FlowBox
+    empty sit.Label
+    wide i32
+    tall i32
+}
+
+struct favoritesState {
+    reload u32
+    watches col.Vec<sinty.FileWatch>
+}
+
+@threadlocal
+var shown col.Map<favoritesState> = col.NewMap<favoritesState>()
+
+fn localDirectory() String { gio.XdgUserDataDir() + "/singularity/contacts" }
+
+fn cacheDirectory() String { gio.XdgUserCacheDir() + "/singularity-contacts" }
+
+fn newFavorites(size sinty.WidgetSize) sit.WidgetRef {
+    const root = sit.NewBox(.Vertical, 0)
+    root.AddCssClass("overview-widget-card")
+    root.SetHexpand(true)
+    root.SetVexpand(true)
+    root.SetOverflow(.Hidden)
+    const grid = sit.NewFlowBox()
+    grid.SetSelectionMode(.None)
+    grid.SetHomogeneous(true)
+    grid.SetMinChildrenPerLine(1)
+    const across = u32.From(size.W * 2) else { 4 }
+    grid.SetMaxChildrenPerLine(across)
+    grid.SetColumnSpacing(4)
+    grid.SetRowSpacing(4)
+    grid.SetValign(.Center)
+    grid.SetVexpand(true)
+    grid.SetMarginStart(10)
+    grid.SetMarginEnd(10)
+    grid.SetMarginTop(8)
+    grid.SetMarginBottom(8)
+    root.Append(grid)
+    const empty = sit.NewLabel(words("Star people in Contacts to see them here"))
+    empty.AddCssClass("dim-label")
+    empty.SetWrap(true)
+    empty.SetJustify(.Center)
+    empty.SetValign(.Center)
+    empty.SetVexpand(true)
+    empty.SetMarginStart(16)
+    empty.SetMarginEnd(16)
+    root.Append(empty)
+    const view = favorites { root = root grid = grid empty = empty wide = size.W tall = size.H }
+    const key = sinty.WidgetKey(root)
+    shown.Edit(fn(&all col.Map<favoritesState>) void capture(key) {
+        all.Set(key, favoritesState { reload = 0 watches = col.NewVec<sinty.FileWatch>() })
+    })
+    watchFolder(view, localDirectory())
+    watchFolder(view, cacheDirectory())
+    reload(view)
+    discard root.OnDestroy(fn() void capture($key) {
+        const taken = shown.Edit(fn(&all col.Map<favoritesState>) Option<favoritesState> capture(key) { all.Remove(key) })
+        const state = taken else { return }
+        if state.reload != 0 { discard sit.RemoveSource(state.reload) }
+        state.watches.Each(fn(index i32, watch sinty.FileWatch) void {
+            discard index
+            watch.Stop()
+        })
+    })
+    root.AsWidget()
+}
+
+fn watchFolder(view favorites, directory String) void {
+    const opened = sinty.WatchPath(directory, true, fn(path String, other String, event sinty.FileEvent) void capture(view) {
+        discard path
+        discard other
+        discard event
+        scheduleReload(view)
+    })
+    const watch = opened else { return }
+    const key = sinty.WidgetKey(view.root)
+    shown.Edit(fn(&all col.Map<favoritesState>) void capture(key, watch) {
+        discard all.Edit(key, fn(&state favoritesState) void capture(watch) { state.watches.Push(watch) })
+    })
+}
+
+fn scheduleReload(view favorites) void {
+    const key = sinty.WidgetKey(view.root)
+    const waiting = setTimer(key, 0)
+    if waiting != 0 { discard sit.RemoveSource(waiting) }
+    const later = text.Copy(key)
+    const timer = sit.AddTimeout(sit.PriorityDefault(), 400, fn() bool capture(view, $later) {
+        discard setTimer(later, 0)
+        reload(view)
+        false
+    })
+    discard setTimer(key, timer)
+}
+
+fn setTimer(key String, timer u32) u32 {
+    var before u32 = 0
+    shown.Edit(fn(&all col.Map<favoritesState>) void capture(key, timer, &before) {
+        discard all.Edit(key, fn(&state favoritesState) void capture(timer, &before) {
+            before = state.reload
+            state.reload = timer
+        })
+    })
+    before
+}
+
+fn readFolder(directory String, perFile bool, &list col.Vec<contacts.Contact>) void {
+    const opened = fs.OpenDir(directory) else { return }
+    var reader = opened
+    while true {
+        const next = reader.Next() else { break }
+        const name = next else { break }
+        if !text.EndsWith(name, ".vcf") { continue }
+        const data = gio.FileGetContents(directory + "/" + name) else { continue }
+        const card = data.Text() else { continue }
+        const source = if perFile { texts.Slice(name, 0, text.ByteLen(name) - 4) } else { "local" }
+        const found = contacts.VCardParse(card)
+        var index = 0
+        while index < found.Len() {
+            var contact = col.At(found, index)
+            index += 1
+            if !contact.Favorite || contact.Uid == "" { continue }
+            contact.SourceId = text.Copy(source)
+            list.Push($contact)
+        }
+    }
+}
+
+fn reload(view favorites) void {
+    if !view.root.IsAlive() return
+    var list = col.NewVec<contacts.Contact>()
+    readFolder(localDirectory(), false, &list)
+    readFolder(cacheDirectory(), true, &list)
+    list.Sort(fn(first contacts.Contact, second contacts.Contact) i32 { text.Compare(first.SortKey(), second.SortKey()) })
+    view.grid.RemoveAll()
+    const limit = view.wide * 2 * view.tall
+    var index = 0
+    while index < list.Len() && index < limit {
+        view.grid.Append(contactButton(col.At(list, index), view.tall))
+        index += 1
+    }
+    view.grid.SetVisible(index > 0)
+    view.empty.SetVisible(index == 0)
+}
+
+fn contactButton(contact contacts.Contact, tall i32) sit.Button {
+    const button = sit.NewButton()
+    button.AddCssClass("flat")
+    button.SetTooltipText(contact.DisplayName())
+    const box = sit.NewBox(.Vertical, 4)
+    const avatar = NewContactAvatar(if tall > 1 { 56 } else { 44 })
+    avatar.SetContact(.Some(contact.Clone()))
+    avatar.Widget.SetHalign(.Center)
+    box.Append(avatar.Widget)
+    const name = sit.NewLabel(if contact.Given != "" { text.Copy(contact.Given) } else { contact.DisplayName() })
+    name.SetEllipsize(.End)
+    name.SetMaxWidthChars(10)
+    name.AddCssClass("caption")
+    box.Append(name)
+    button.SetChild(box)
+    const key = contact.SourceId + "/" + contact.Uid
+    discard button.OnClicked(fn() void capture($key) { openContact(key) })
+    button
+}
+
+fn openContact(key String) void {
+    const bus = sinty.SessionBus() else { return }
+    var values = sinty.NewVariantBuilder("av")
+    values.Add(sinty.VariantBoxed(sinty.VariantText(key)))
+    const parameters = sinty.VariantTuple3(sinty.VariantText("show-contact"), values.End(), sinty.NewVariantBuilder("a{sv}").End())
+    bus.Call("dev.sinty.contacts", "/dev/sinty/contacts", "org.freedesktop.Application", "ActivateAction", parameters, 5000,
+        fn(reply Option<sinty.Variant>, problem String) void {
+            discard reply
+            if problem != "" { gio.Warning("singularity-contacts", "contacts widget: " + problem) }
+        })
+}

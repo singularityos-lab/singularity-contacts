@@ -1,4 +1,4 @@
-project('singularity-contacts', ['vala', 'c'],
+project('singularity-contacts', 'c',
   version: '0.1.0',
   meson_version: '>= 0.59.0'
 )
@@ -7,39 +7,62 @@ i18n = import('i18n')
 add_project_arguments('-DGETTEXT_PACKAGE="singularity-contacts"', language: 'c')
 subdir('po')
 
-gtk_dep  = dependency('sit-1')
-gee_dep  = dependency('gee-0.8')
+foundation_binary = get_option('foundation_binary')
 
-libsingularity_dep = dependency('singularity-1.0',
-  fallback: ['libsingularity', 'libsingularity_dep']
-)
+if get_option('legacy_vala')
+  add_languages('vala', native: false)
 
-if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
-  libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
-  add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  gtk_dep  = dependency('sit-1')
+  gee_dep  = dependency('gee-0.8')
+
+  libsingularity_dep = dependency('singularity-1.0',
+    fallback: ['libsingularity', 'libsingularity_dep']
+  )
+
+  if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
+    libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
+    add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  endif
+
+  executable('singularity-contacts',
+    files('legacy/src/vcard.vala', 'legacy/src/books.vala', 'legacy/src/account_book.vala', 'legacy/src/avatar.vala', 'legacy/src/editor.vala', 'legacy/src/search.vala', 'legacy/src/hub.vala', 'legacy/src/together.vala', 'legacy/src/collab_bus.vala', 'legacy/src/window.vala', 'legacy/src/agent_intents.vala', 'legacy/src/app.vala'),
+    dependencies: [gtk_dep, gee_dep, libsingularity_dep],
+    install: true
+  )
+
+  vcard_test = executable('contacts-test',
+    files('legacy/src/vcard.vala', 'legacy/tests/vcard_test.vala'),
+    dependencies: [gee_dep, dependency('gio-2.0')],
+  )
+  test('vcard', vcard_test)
+
+  shared_module('singularity-contacts-widget',
+    files('legacy/src/vcard.vala', 'legacy/src/avatar.vala', 'legacy/widget/favorites_widget.vala'),
+    dependencies: [gtk_dep, gee_dep, libsingularity_dep],
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'widgets'
+  )
+  install_data('widget/dev.sinty.contacts.favorites.widget',
+    install_dir: get_option('datadir') / 'singularity' / 'widgets'
+  )
+elif foundation_binary == ''
+  foundationc = find_program('foundationc')
+  custom_target('singularity-contacts',
+    output: 'singularity-contacts',
+    command: [foundationc, 'build', meson.current_source_dir() / 'singularity-contacts',
+              '--backend', 'llvm', '--native-link', 'sinty-system-core', '-o', '@OUTPUT@'],
+    build_always_stale: true,
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('bindir')
+  )
+else
+  install_data(foundation_binary,
+    rename: 'singularity-contacts',
+    install_mode: 'rwxr-xr-x',
+    install_dir: get_option('bindir')
+  )
 endif
-
-executable('singularity-contacts',
-  files('src/vcard.vala', 'src/books.vala', 'src/account_book.vala', 'src/avatar.vala', 'src/editor.vala', 'src/search.vala', 'src/hub.vala', 'src/together.vala', 'src/collab_bus.vala', 'src/window.vala', 'src/agent_intents.vala', 'src/app.vala'),
-  dependencies: [gtk_dep, gee_dep, libsingularity_dep],
-  install: true
-)
-
-vcard_test = executable('contacts-test',
-  files('src/vcard.vala', 'tests/vcard_test.vala'),
-  dependencies: [gee_dep, dependency('gio-2.0')],
-)
-test('vcard', vcard_test)
-
-shared_module('singularity-contacts-widget',
-  files('src/vcard.vala', 'src/avatar.vala', 'widget/favorites_widget.vala'),
-  dependencies: [gtk_dep, gee_dep, libsingularity_dep],
-  install: true,
-  install_dir: get_option('libdir') / 'singularity' / 'widgets'
-)
-install_data('widget/dev.sinty.contacts.favorites.widget',
-  install_dir: get_option('datadir') / 'singularity' / 'widgets'
-)
 
 install_data('data/search-providers/dev.sinty.contacts.ini',
   install_dir: get_option('datadir') / 'singularity' / 'search-providers'

@@ -1,0 +1,447 @@
+package contacts
+
+import sinty.collections as col
+import sit.gio as gio
+import std.text
+import texts
+
+/// Escapes a vCard text value.
+fn VCardEscape(value String) String {
+    const lines = texts.Replace(texts.Replace(value, "\\", "\\\\"), "\n", "\\n")
+    texts.Replace(texts.Replace(lines, ",", "\\,"), ";", "\\;")
+}
+
+/// Removes vCard text escaping.
+fn VCardUnescape(value String) String {
+    if !text.Contains(value, "\\") return text.Copy(value)
+    var plain = ""
+    var start u64 = 0
+    var index u64 = 0
+    const length = text.ByteLen(value)
+    while index < length {
+        if texts.ByteAt(value, index) == 92 && index + 1 < length {
+            plain += texts.Slice(value, start, index)
+            const next = texts.ByteAt(value, index + 1)
+            if next == 110 || next == 78 {
+                plain += "\n"
+                start = index + 2
+            } else {
+                start = index + 1
+            }
+            index += 2
+            continue
+        }
+        index += 1
+    }
+    plain + texts.Slice(value, start, length)
+}
+
+fn splitEscaped(value String, separator u64) texts.List {
+    var parts = texts.NewList()
+    var index u64 = 0
+    var start u64 = 0
+    const length = text.ByteLen(value)
+    while index < length {
+        const code = texts.ByteAt(value, index)
+        if code == 92 && index + 1 < length {
+            index += 2
+            continue
+        }
+        if code == separator {
+            parts.Append(VCardUnescape(texts.Slice(value, start, index)))
+            start = index + 1
+        }
+        index += 1
+    }
+    parts.Append(VCardUnescape(texts.Slice(value, start, length)))
+    parts
+}
+
+fn unfold(source String) texts.List {
+    const raw = texts.Split(texts.Replace(texts.Replace(source, "\r\n", "\n"), "\r", "\n"), 10)
+    var lines = texts.NewList()
+    var current = texts.NewList()
+    var index = 0
+    while index < raw.Len() {
+        const line = raw.At(index)
+        index += 1
+        if (text.StartsWith(line, " ") || text.StartsWith(line, "\t")) && current.Len() > 0 {
+            current.Append(texts.Slice(line, 1, text.ByteLen(line)))
+            continue
+        }
+        if current.Len() > 0 { lines.Append(texts.Join(current, "")) }
+        current = texts.NewList()
+        if line != "" { current.Append($line) }
+    }
+    if current.Len() > 0 { lines.Append(texts.Join(current, "")) }
+    lines
+}
+
+struct property {
+    name String
+    types String
+    typed bool
+    encoding String
+    value String
+}
+
+fn colonOf(line String) u64 {
+    var quoted = false
+    var index u64 = 0
+    const length = text.ByteLen(line)
+    while index < length {
+        const code = texts.ByteAt(line, index)
+        if code == 34 { quoted = !quoted }
+        if code == 58 && !quoted return index
+        index += 1
+    }
+    length
+}
+
+fn joined(before String, more String, present bool) String {
+    if !present return text.Copy(more)
+    before + "," + more
+}
+
+fn parseProperty(line String) property {
+    const colon = colonOf(line)
+    const length = text.ByteLen(line)
+    if colon == length {
+        return property { name = gio.Utf8Strup(line) types = "" typed = false encoding = "" value = "" }
+    }
+    const items = texts.Split(texts.Slice(line, 0, colon), 59)
+    var name = gio.Utf8Strup(items.At(0))
+    const dotted = texts.Cut(name, ".")
+    if dotted.Found { name = text.Copy(dotted.After) }
+    var types = ""
+    var typed = false
+    var encoding = ""
+    var encoded = false
+    var index = 1
+    while index < items.Len() {
+        const item = items.At(index)
+        index += 1
+        const equals = match text.Find(item, "=") {
+            Some(found): found
+            None: 0
+        }
+        if equals == 0 {
+            types = joined(types, item, typed)
+            typed = true
+            continue
+        }
+        const key = gio.Utf8Strup(texts.Slice(item, 0, equals))
+        const plain = texts.Replace(texts.Slice(item, equals + 1, text.ByteLen(item)), "\"", "")
+        if key == "TYPE" {
+            types = joined(types, plain, typed)
+            typed = true
+        }
+        if key == "ENCODING" {
+            encoding = joined(encoding, plain, encoded)
+            encoded = true
+        }
+    }
+    property { name = name types = types typed = typed encoding = encoding value = texts.Slice(line, colon + 1, length) }
+}
+
+fn kindOf(entry property, fallback String) String {
+    if !entry.typed return text.Copy(fallback)
+    const parts = texts.Split(gio.Utf8Strdown(entry.types), 44)
+    var index = 0
+    while index < parts.Len() {
+        const part = texts.Trim(parts.At(index))
+        index += 1
+        if part == "mobile" || part == "iphone" || part == "cell" return "cell"
+        if part == "work" || part == "home" || part == "fax" return part
+        if part == "pager" || part == "main" || part == "other" return part
+    }
+    text.Copy(fallback)
+}
+
+/// Reads every contact of a vCard text.
+fn VCardParse(source String) col.Vec<Contact> {
+    var list = col.NewVec<Contact>()
+    var current = NewContact()
+    var inside = false
+    const lines = unfold(source)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if texts.Trim(line) == "" continue
+        const entry = parseProperty(line)
+        if entry.name == "BEGIN" && gio.Utf8Strup(entry.value) == "VCARD" {
+            current = NewContact()
+            inside = true
+            continue
+        }
+        if !inside continue
+        if entry.name == "END" {
+            if current.Uid == "" { current.Uid = gio.UuidStringRandom() }
+            list.Push(current.Clone())
+            inside = false
+            continue
+        }
+        applyProperty(&current, entry, line)
+    }
+    list
+}
+
+/// Reads the first contact of a vCard text, or an empty one.
+fn VCardParseOne(source String) Contact {
+    const list = VCardParse(source)
+    if list.Len() == 0 return NewContact()
+    col.At(list, 0)
+}
+
+fn applyProperty(&item Contact, entry property, raw String) void {
+    const name = text.Copy(entry.name)
+    if name == "VERSION" || name == "PRODID" || name == "REV" return
+    if applyName(&item, entry) || applyText(&item, entry) || applyField(&item, entry) return
+    if name == "CATEGORIES" {
+        applyCategories(&item, entry.value)
+        return
+    }
+    if name == "X-SINGULARITY-FAVORITE" {
+        const flag = gio.Utf8Strdown(texts.Trim(entry.value))
+        item.Favorite = flag == "1" || flag == "true"
+        return
+    }
+    if name == "PHOTO" {
+        applyPhoto(&item, entry)
+        return
+    }
+    item.Extra.Append(text.Copy(raw))
+}
+
+fn partOf(parts texts.List, position i32) String {
+    if position >= parts.Len() return ""
+    parts.At(position)
+}
+
+fn applyName(&item Contact, entry property) bool {
+    if entry.name == "N" {
+        const parts = splitEscaped(entry.value, 59)
+        item.Family = partOf(parts, 0)
+        if parts.Len() > 1 { item.Given = parts.At(1) }
+        if parts.Len() > 2 { item.Additional = parts.At(2) }
+        if parts.Len() > 3 { item.Prefix = parts.At(3) }
+        if parts.Len() > 4 { item.Suffix = parts.At(4) }
+        return true
+    }
+    if entry.name == "FN" {
+        item.Formatted = VCardUnescape(entry.value)
+        return true
+    }
+    if entry.name == "NICKNAME" {
+        item.Nickname = partOf(splitEscaped(entry.value, 44), 0)
+        return true
+    }
+    if entry.name == "UID" {
+        const uid = VCardUnescape(entry.value)
+        item.Uid = if text.StartsWith(uid, "urn:uuid:") { texts.Slice(uid, 9, text.ByteLen(uid)) } else { uid }
+        return true
+    }
+    false
+}
+
+fn applyText(&item Contact, entry property) bool {
+    if entry.name == "ORG" {
+        item.Org = joinWords(splitEscaped(entry.value, 59), ", ")
+        return true
+    }
+    if entry.name == "TITLE" {
+        item.Title = VCardUnescape(entry.value)
+        return true
+    }
+    if entry.name == "NOTE" {
+        item.Note = VCardUnescape(entry.value)
+        return true
+    }
+    if entry.name == "BDAY" {
+        item.Birthday = NormalizeDate(VCardUnescape(entry.value))
+        return true
+    }
+    false
+}
+
+fn applyField(&item Contact, entry property) bool {
+    if entry.name == "TEL" {
+        const number = if text.StartsWith(entry.value, "tel:") { texts.Slice(entry.value, 4, text.ByteLen(entry.value)) } else {
+            VCardUnescape(entry.value)
+        }
+        item.Phones.Push(NewField(kindOf(entry, "cell"), number))
+        return true
+    }
+    if entry.name == "EMAIL" {
+        item.Emails.Push(NewField(kindOf(entry, "home"), VCardUnescape(entry.value)))
+        return true
+    }
+    if entry.name == "URL" {
+        item.Urls.Push(NewField(kindOf(entry, "home"), VCardUnescape(entry.value)))
+        return true
+    }
+    if entry.name == "ADR" {
+        const parts = splitEscaped(entry.value, 59)
+        var address = NewPostalAddress()
+        address.Kind = kindOf(entry, "home")
+        if parts.Len() > 2 { address.Street = joinWords(wordsOf(parts.At(0), parts.At(1), parts.At(2)), "\n") }
+        address.City = partOf(parts, 3)
+        address.Region = partOf(parts, 4)
+        address.Postal = partOf(parts, 5)
+        address.Country = partOf(parts, 6)
+        if !address.IsEmpty() { item.Addresses.Push($address) }
+        return true
+    }
+    false
+}
+
+fn applyCategories(&item Contact, value String) void {
+    const parts = splitEscaped(value, 44)
+    var index = 0
+    while index < parts.Len() {
+        const category = texts.Trim(parts.At(index))
+        index += 1
+        if category == "" continue
+        const plain = gio.Utf8Casefold(category)
+        if plain == "starred" || plain == "favorites" {
+            item.Favorite = true
+            continue
+        }
+        item.Categories.Append($category)
+    }
+}
+
+fn withoutSpaces(value String) String {
+    texts.Replace(texts.Replace(texts.Replace(value, " ", ""), "\t", ""), "\\n", "")
+}
+
+fn applyPhoto(&item Contact, entry property) void {
+    if text.StartsWith(entry.value, "data:") {
+        const cut = texts.Cut(entry.value, ",")
+        if !cut.Found return
+        const meta = texts.Slice(cut.Before, 5, text.ByteLen(cut.Before))
+        if text.StartsWith(meta, "image/") {
+            item.PhotoType = text.Copy(texts.Cut(texts.Slice(meta, 6, text.ByteLen(meta)), ";").Before)
+        }
+        item.Photo = withoutSpaces(cut.After)
+        return
+    }
+    const encoding = gio.Utf8Strup(entry.encoding)
+    if encoding != "B" && encoding != "BASE64" return
+    if entry.typed { item.PhotoType = texts.Replace(gio.Utf8Strdown(entry.types), "image/", "") }
+    item.Photo = withoutSpaces(entry.value)
+}
+
+/// Writes a birthday as YYYY-MM-DD, or --MM-DD without a year.
+fn NormalizeDate(value String) String {
+    const plain = texts.Trim(value)
+    if text.StartsWith(plain, "--") {
+        const digits = texts.Replace(texts.Slice(plain, 2, text.ByteLen(plain)), "-", "")
+        if text.ByteLen(digits) != 4 return plain
+        return "--" + texts.Slice(digits, 0, 2) + "-" + texts.Slice(digits, 2, 4)
+    }
+    const cut = texts.Cut(plain, "T")
+    const date = if cut.Found && cut.Before != "" { text.Copy(cut.Before) } else { plain }
+    if text.ByteLen(date) == 8 && !text.Contains(date, "-") {
+        return texts.Slice(date, 0, 4) + "-" + texts.Slice(date, 4, 6) + "-" + texts.Slice(date, 6, 8)
+    }
+    date
+}
+
+fn fold(line String) String {
+    const length = text.ByteLen(line)
+    if length <= 75 return line + "\r\n"
+    var pieces = texts.NewList()
+    var position u64 = 0
+    var take u64 = 75
+    while position < length {
+        var end = position + take
+        if end > length { end = length }
+        while end < length && end > position && (texts.ByteAt(line, end) & 192) == 128 { end -= 1 }
+        pieces.Append(texts.Slice(line, position, end))
+        position = end
+        take = 74
+    }
+    texts.Join(pieces, "\r\n ") + "\r\n"
+}
+
+fn typeParameter(kind String) String {
+    if kind == "cell" return "CELL"
+    if kind == "work" return "WORK"
+    if kind == "home" return "HOME"
+    if kind == "fax" return "FAX"
+    if kind == "pager" return "PAGER"
+    if kind == "main" return "MAIN"
+    "OTHER"
+}
+
+fn optional(name String, value String) String {
+    if value == "" return ""
+    fold(name + ":" + VCardEscape(value))
+}
+
+fn fieldLines(list col.Vec<Field>, head String, typed bool) String {
+    var lines = ""
+    var index = 0
+    while index < list.Len() {
+        const entry = col.At(list, index)
+        index += 1
+        const value = texts.Trim(entry.Value)
+        if value == "" continue
+        const kind = if typed { typeParameter(entry.Kind) } else { "" }
+        lines += fold(head + kind + ":" + VCardEscape(value))
+    }
+    lines
+}
+
+fn addressLine(address PostalAddress) String {
+    if address.IsEmpty() return ""
+    fold("ADR;TYPE=" + typeParameter(address.Kind) + ":;;" + VCardEscape(address.Street) + ";" + VCardEscape(address.City) +
+        ";" + VCardEscape(address.Region) + ";" + VCardEscape(address.Postal) + ";" + VCardEscape(address.Country))
+}
+
+fn categoriesLine(item Contact) String {
+    var categories = texts.NewList()
+    var index = 0
+    while index < item.Categories.Len() {
+        categories.Append(VCardEscape(item.Categories.At(index)))
+        index += 1
+    }
+    if item.Favorite { categories.Append("starred") }
+    if categories.Len() == 0 return ""
+    fold("CATEGORIES:" + texts.Join(categories, ","))
+}
+
+/// Writes a contact as vCard 3.0; stamp adds the time of the revision.
+fn VCardSerialize(item Contact, stamp bool) String {
+    const uid = if item.Uid != "" { text.Copy(item.Uid) } else { gio.UuidStringRandom() }
+    var card = "BEGIN:VCARD\r\nVERSION:3.0\r\n" + fold("UID:" + VCardEscape(uid)) +
+        fold("FN:" + VCardEscape(item.DisplayName())) +
+        fold("N:" + VCardEscape(item.Family) + ";" + VCardEscape(item.Given) + ";" + VCardEscape(item.Additional) + ";" +
+            VCardEscape(item.Prefix) + ";" + VCardEscape(item.Suffix))
+    card += optional("NICKNAME", item.Nickname) + optional("ORG", item.Org) + optional("TITLE", item.Title)
+    card += fieldLines(item.Phones, "TEL;TYPE=", true) + fieldLines(item.Emails, "EMAIL;TYPE=INTERNET,", true)
+    var index = 0
+    while index < item.Addresses.Len() {
+        card += addressLine(col.At(item.Addresses, index))
+        index += 1
+    }
+    card += fieldLines(item.Urls, "URL", false)
+    if item.Birthday != "" { card += fold("BDAY:" + item.Birthday) }
+    card += optional("NOTE", item.Note) + categoriesLine(item)
+    if item.Photo != "" { card += fold("PHOTO;ENCODING=b;TYPE=" + gio.Utf8Strup(item.PhotoType) + ":" + item.Photo) }
+    index = 0
+    while index < item.Extra.Len() {
+        card += fold(item.Extra.At(index))
+        index += 1
+    }
+    if stamp { card += "REV:" + revision() + "\r\n" }
+    card + "END:VCARD\r\n"
+}
+
+fn revision() String {
+    const now = gio.NewDateTimeNowUtc() else { return "" }
+    const formatted = now.Format("%Y%m%dT%H%M%SZ") else { return "" }
+    formatted
+}

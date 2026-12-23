@@ -1,0 +1,99 @@
+package contacts
+
+import sinty.collections as col
+import std.bytes
+import std.text
+import texts
+
+test "a vCard is read with every property" {
+    const source = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:abc\r\nFN:Ada Lovelace\r\nN:Lovelace;Ada;Augusta;;\r\nNICKNAME:Countess\r\n" +
+        "ORG:Analytical Engine;Research\r\nTITLE:Mathematician\r\nTEL;TYPE=CELL:+44 20 7946 0000\r\nTEL;TYPE=WORK,VOICE:020 1234\r\n" +
+        "item1.EMAIL;TYPE=INTERNET:ada@example.org\r\nADR;TYPE=HOME:;;12 St James\\, Square;London;;SW1Y 4JH;UK\r\n" +
+        "URL:https://example.org\r\nBDAY:1815-12-10\r\nNOTE:First line\\nSecond\\; part\r\nCATEGORIES:starred,Friends\r\n" +
+        "X-CUSTOM:keep me\r\nPHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgo=\r\nEND:VCARD\r\n"
+    const list = VCardParse(source)
+    expect(list.Len() == 1)
+    const item = col.At(list, 0)
+    expect(item.Uid == "abc" && item.DisplayName() == "Ada Lovelace")
+    expect(item.Given == "Ada" && item.Family == "Lovelace")
+    expect(item.Nickname == "Countess" && item.Org == "Analytical Engine, Research")
+    expect(item.Title == "Mathematician")
+    expect(item.Phones.Len() == 2)
+    expect(col.At(item.Phones, 0).Kind == "cell" && col.At(item.Phones, 1).Kind == "work")
+    expect(item.Emails.Len() == 1 && col.At(item.Emails, 0).Value == "ada@example.org")
+    expect(item.Addresses.Len() == 1)
+    const address = col.At(item.Addresses, 0)
+    expect(address.Street == "12 St James, Square" && address.City == "London" && address.Postal == "SW1Y 4JH")
+    expect(address.Format() == "12 St James, Square\nSW1Y 4JH London\nUK")
+    expect(item.Birthday == "1815-12-10")
+    expect(item.Note == "First line\nSecond; part")
+    expect(item.Favorite && item.Categories.Len() == 1 && item.Categories.At(0) == "Friends")
+    expect(photoSize(item) == 8 && item.PhotoType == "png")
+    expect(item.Extra.Len() == 1 && item.Extra.At(0) == "X-CUSTOM:keep me")
+    expect(item.Initials() == "AL")
+    expect(item.Matches("7946") && item.Matches("london") && item.Matches("countess") && !item.Matches("zzz"))
+}
+
+test "a contact survives being written and read back" {
+    var item = NewContact()
+    item.Uid = "u1"
+    item.Given = "José"
+    item.Family = "Núñez"
+    item.Org = "Acme; Inc"
+    item.Phones.Push(NewField("home", "123"))
+    item.Emails.Push(NewField("work", "j@acme.test"))
+    var address = NewPostalAddress()
+    address.Street = "Via Roma 1"
+    address.City = "Milano"
+    address.Country = "Italia"
+    item.Addresses.Push($address)
+    var note = ""
+    var count = 0
+    while count < 200 {
+        note += "x"
+        count += 1
+    }
+    item.Note = note + "é"
+    item.Favorite = true
+    item.Birthday = "--05-21"
+    const card = VCardSerialize(item, true)
+    const lines = texts.Lines(texts.Replace(card, "\r\n", "\n"))
+    var index = 0
+    while index < lines.Len() {
+        expect(text.ByteLen(lines.At(index)) <= 76)
+        index += 1
+    }
+    const back = VCardParseOne(card)
+    const stable = VCardSerialize(back, false)
+    expect(!text.Contains(stable, "REV:"))
+    expect(VCardSerialize(VCardParseOne(stable), false) == stable)
+    expect(back.DisplayName() == "José Núñez" && back.Org == "Acme; Inc")
+    expect(col.At(back.Phones, 0).Kind == "home" && col.At(back.Emails, 0).Kind == "work")
+    expect(col.At(back.Addresses, 0).City == "Milano" && back.Note == item.Note)
+    expect(back.Favorite && back.Birthday == "--05-21")
+}
+
+test "several cards, folded lines and version 4 values are read" {
+    const source = "BEGIN:VCARD\nVERSION:4.0\nFN:One\nEMAIL:one@x.test\nEND:VCARD\nBEGIN:VCARD\nVERSION:4.0\nFN:Two Long\n Name\n" +
+        "TEL;VALUE=uri;TYPE=\"voice,cell\":tel:+1-555\nBDAY:19900521\nEND:VCARD\n"
+    const list = VCardParse(source)
+    expect(list.Len() == 2)
+    const first = col.At(list, 0)
+    const second = col.At(list, 1)
+    expect(second.DisplayName() == "Two LongName")
+    expect(col.At(second.Phones, 0).Value == "+1-555" && col.At(second.Phones, 0).Kind == "cell")
+    expect(second.Birthday == "1990-05-21")
+    expect(first.Uid != "" && first.Uid != second.Uid)
+}
+
+fn photoSize(item Contact) u64 {
+    const size = item.PhotoBytes().Len() else { return 0 }
+    size
+}
+
+test "a file that is not UTF-8 is read as Windows-1252" {
+    const plain = DecodeCards(bytes.FromText("Zoë"))
+    expect(plain == "Zoë")
+    const raw = bytes.DecodeBase64("Wm/rIIA=") else { panic("bad sample") }
+    expect(DecodeCards(raw) == "Zoë €")
+}

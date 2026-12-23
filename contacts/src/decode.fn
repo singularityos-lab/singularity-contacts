@@ -1,0 +1,42 @@
+package contacts
+
+import sit.gio as gio
+import std.bytes
+import texts
+
+fn windowsPoints() String {
+    "8364,63,8218,402,8222,8230,8224,8225,710,8240,352,8249,338,63,381,63," +
+        "63,8216,8217,8220,8221,8226,8211,8212,732,8482,353,8250,339,63,382,376"
+}
+
+/// Reads the text of a vCard file; bytes that are not UTF-8 are taken as Windows-1252.
+fn DecodeCards(data bytes.Bytes) String {
+    const size = data.Len() else { return "" }
+    if gio.Utf8ValidateBytes(data, 0, size) return texts.MadeValid(data)
+    const points = texts.Split(windowsPoints(), 44)
+    var parts = texts.NewList()
+    var at u64 = 0
+    while at < size {
+        const code = data.At(at) else { 0 }
+        at += 1
+        if code < 128 || code >= 160 {
+            parts.Append(texts.FromCode(code))
+            continue
+        }
+        const index = i32.From(code - 128) else { 1 }
+        parts.Append(texts.FromCode(pointOf(points.At(index))))
+    }
+    texts.Join(parts, "")
+}
+
+fn pointOf(digits String) u64 {
+    var value u64 = 0
+    var at u64 = 0
+    while at < 4 {
+        const code = texts.ByteAt(digits, at)
+        if code < 48 || code > 57 return value
+        value = value * 10 + code - 48
+        at += 1
+    }
+    value
+}

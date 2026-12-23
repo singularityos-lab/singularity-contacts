@@ -1,0 +1,22 @@
+package main
+
+fn contactsCss() String {
+    ".contacts-list-pane {\n    padding-top: 56px;\n}\n" +
+        ".contacts-list {\n    background: transparent;\n    padding: 0 8px 8px 8px;\n}\n" +
+        ".contacts-list > row {\n    border-radius: 10px;\n    padding: 6px 8px;\n    margin: 1px 0;\n}\n" +
+        ".contacts-list > row:selected {\n    background-color: @hover_btn_bg;\n    color: @hover_btn_fg;\n}\n" +
+        ".contacts-letter {\n    font-size: 12px;\n    font-weight: 800;\n    opacity: 0.55;\n    padding: 12px 10px 4px 10px;\n}\n" +
+        ".contacts-row-name {\n    font-weight: 600;\n}\n" +
+        ".contacts-star {\n    color: @warning_color;\n}\n" +
+        ".contacts-count {\n    font-size: 12px;\n    font-feature-settings: \"tnum\";\n    opacity: 0.55;\n}\n" +
+        ".contacts-section {\n    font-weight: 700;\n    font-size: 15px;\n    margin-top: 4px;\n}\n" +
+        ".contacts-action {\n    border-radius: 99px;\n    padding: 6px 16px;\n    background-color: alpha(@window_fg_color, 0.07);\n    border: none;\n    box-shadow: none;\n}\n" +
+        ".contacts-action:hover {\n    background-color: alpha(@window_fg_color, 0.12);\n}\n" +
+        ".contacts-fav-on {\n    background-color: @hover_btn_bg;\n    color: @hover_btn_fg;\n}\n" +
+        ".contacts-note {\n    padding: 12px 14px;\n    border-radius: 12px;\n    background-color: alpha(@window_fg_color, 0.05);\n}\n" +
+        ".contacts-note-edit {\n    padding: 10px;\n    border-radius: 12px;\n    border: 1px solid alpha(@borders, 0.8);\n}\n" +
+        ".contacts-photo-button {\n    border-radius: 999px;\n    padding: 4px;\n    background: transparent;\n    box-shadow: none;\n}\n" +
+        ".contacts-photo-button:hover {\n    background-color: alpha(@accent_bg_color, 0.15);\n}\n" +
+        ".contacts-add-field {\n    border-radius: 99px;\n    padding: 4px 14px;\n}\n" +
+        ".contacts-field-row {\n    padding: 6px 10px;\n}\n"
+}

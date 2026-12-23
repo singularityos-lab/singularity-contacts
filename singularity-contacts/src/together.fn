@@ -1,0 +1,244 @@
+package main
+
+import contacts
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.services as services
+import sit
+import sit.gio as gio
+import std.text
+
+/// An address book open with other people.
+struct BookTogether implements col.Cloner<BookTogether> {
+    BookId String
+    Session services.CollabSession
+    Cards services.CollabDocument
+    ReadOnly bool
+    Hosting bool
+
+    fn Clone(self) BookTogether {
+        BookTogether {
+            BookId = text.Copy(self.BookId) Session = self.Session.Clone() Cards = self.Cards.Clone()
+            ReadOnly = self.ReadOnly Hosting = self.Hosting
+        }
+    }
+}
+
+struct togetherEntry {
+    live BookTogether
+    library i32
+}
+
+@threadlocal
+var togethers col.Map<togetherEntry> = col.NewMap<togetherEntry>()
+
+fn togetherKind() String { "Contacts" }
+
+/// Finds the live session of a book.
+fn TogetherFor(book String) Option<BookTogether> {
+    togethers.With(fn(all col.Map<togetherEntry>) Option<BookTogether> capture(book) {
+        var found Option<BookTogether> = .None
+        discard all.Visit(book, fn(entry togetherEntry) void capture(&found) { found = .Some(entry.live.Clone()) })
+        found
+    })
+}
+
+fn currentCards(book String) col.Map<String> {
+    var cards = col.NewMap<String>()
+    BookContacts(book).Each(fn(index i32, contact contacts.Contact) void capture(&cards) {
+        discard index
+        if contact.Uid != "" { cards.Set(contact.Uid, contacts.VCardSerialize(contact, false)) }
+    })
+    cards
+}
+
+fn newTogether(title String, hosting bool, readOnly bool) BookTogether {
+    const record = services.NewCollabRecord()
+    const cards = services.NewCollabDocument()
+    record.Add("cards", cards.Shared)
+    BookTogether {
+        BookId = "" Session = services.NewCollabSession(togetherKind(), title, record.Shared) Cards = cards
+        ReadOnly = readOnly Hosting = hosting
+    }
+}
+
+fn hostBook(book AddressBook, viewOnly bool) BookTogether {
+    var live = newTogether(book.Name, true, viewOnly || book.ReadOnly)
+    live.BookId = text.Copy(book.Id)
+    live.Cards.LoadValues(currentCards(book.Id))
+    live
+}
+
+fn applyToSource(live BookTogether, change services.CollabChange) void {
+    if live.ReadOnly return
+    var existing Option<contacts.Contact> = .None
+    BookContacts(live.BookId).Each(fn(index i32, contact contacts.Contact) void capture(change, &existing) {
+        discard index
+        if text.Equal(contact.Uid, change.Key) { existing = .Some(contact.Clone()) }
+    })
+    const card = match change.Value {
+        Some(found): text.Copy(found)
+        None: {
+            const gone = existing else { return }
+            reportTogether(RemoveContact(live.BookId, gone))
+            return
+        }
+    }
+    var contact = contacts.VCardParseOne(card)
+    if contact.Uid != change.Key return
+    match existing {
+        Some(found): {
+            if contacts.VCardSerialize(found, false) == card return
+            contact.Href = text.Copy(found.Href)
+            contact.Etag = text.Copy(found.Etag)
+        }
+        None: {}
+    }
+    match SaveContact(live.BookId, contact) {
+        Ok(saved): { discard saved }
+        Err(problem): warnTogether(problem)
+    }
+}
+
+fn reportTogether(outcome Result<void, String>) void {
+    match outcome {
+        Ok: {}
+        Err(problem): warnTogether(problem)
+    }
+}
+
+fn warnTogether(problem String) void { gio.Warning("singularity-contacts", "together: " + problem) }
+
+fn track(host sinty.AppHost, live BookTogether) void {
+    const known = TogetherFor(live.BookId).IsSome()
+    if known return
+    var connection = 0
+    if live.Hosting {
+        const source = live.Clone()
+        connection = OnLibraryChanged(fn() void capture($source) { discard source.Cards.Update(currentCards(source.BookId)) })
+        const target = live.Clone()
+        discard live.Cards.ConnectChanged(fn(change services.CollabChange) void capture($target) { applyToSource(target, change) })
+    } else {
+        const joined = live.Clone()
+        discard live.Cards.ConnectChanged(fn(change services.CollabChange) void capture($joined) {
+            discard change.Key
+            loadShared(joined)
+        })
+    }
+    const kept = live.Clone()
+    togethers.Edit(fn(&all col.Map<togetherEntry>) void capture(kept, connection) {
+        all.Set(kept.BookId, togetherEntry { live = kept.Clone() library = connection })
+    })
+    host.Hold()
+    const book = text.Copy(live.BookId)
+    discard live.Session.ConnectClosed(fn() void capture($book, host) { forget(host, book) })
+}
+
+fn forget(host sinty.AppHost, book String) void {
+    const taken = togethers.Edit(fn(&all col.Map<togetherEntry>) Option<togetherEntry> capture(book) { all.Remove(book) })
+    const entry = taken else { return }
+    if entry.library != 0 { DisconnectLibrary(entry.library) }
+    if !entry.live.Hosting { DropSharedBook(book) }
+    host.Release()
+}
+
+/// Leaves or ends the live session of a book.
+fn StopTogether(host sinty.AppHost, book String) void {
+    const live = TogetherFor(book) else { return }
+    forget(host, book)
+    live.Session.Stop(fn() void {})
+}
+
+/// Opens a book to people nearby or through a link.
+fn ShareLive(host sinty.AppHost, book AddressBook, viewOnly bool, anchor sit.Widget) void {
+    const live = hostBook(book, viewOnly)
+    const invited = live.Clone()
+    const linked = live.Clone()
+    const place = anchor.AsWidget()
+    services.CollabPick(anchor, true, fn(person services.CollabPerson) void capture(host, $invited) {
+        const started = invited.Clone()
+        invited.Session.ShareWith(person, invited.ReadOnly, fn(problem String) void capture(host, $started) {
+            if problem != "" {
+                warnTogether(problem)
+                return
+            }
+            track(host, started)
+        })
+    }, .Some(fn() void capture(host, place, $linked) {
+        const started = linked.Clone()
+        linked.Session.CreateLink(linked.ReadOnly, fn(link String, problem String) void capture(host, place, $started) {
+            if problem != "" {
+                warnTogether(problem)
+                return
+            }
+            services.CollabShowLink(place, link)
+            track(host, started)
+        })
+    }))
+}
+
+/// Invites more people to a book that is already live.
+fn InviteTogether(live BookTogether, anchor sit.Widget) void {
+    const invited = live.Clone()
+    const linked = live.Clone()
+    const place = anchor.AsWidget()
+    services.CollabPick(anchor, true, fn(person services.CollabPerson) void capture($invited) {
+        invited.Session.ShareWith(person, invited.ReadOnly, fn(problem String) void { if problem != "" { warnTogether(problem) } })
+    }, .Some(fn() void capture(place, $linked) { linked.Session.ShareLink(place, linked.ReadOnly) }))
+}
+
+fn sharedBookOf(live BookTogether) AddressBook {
+    const known = BookOf(live.BookId) else { return AddressBook {
+        Id = text.Copy(live.BookId) Name = live.Session.Title() Icon = "system-users-symbolic" ReadOnly = live.ReadOnly
+        Status = "" AccountName = "" Kind = .Shared
+    } }
+    known
+}
+
+fn loadShared(live BookTogether) void {
+    var list = col.NewVec<contacts.Contact>()
+    const id = text.Copy(live.BookId)
+    live.Cards.Values().Each(fn(uid String, card String) void capture(id, &list) {
+        var contact = contacts.VCardParseOne(card)
+        if !text.Equal(contact.Uid, uid) return
+        contact.SourceId = text.Copy(id)
+        list.Push($contact)
+    })
+    PutSharedBook(sharedBookOf(live), list)
+}
+
+/// Joins a book another person opened and returns its identifier.
+fn JoinTogether(host sinty.AppHost, session String, title String, snapshot String, role String, from String) String {
+    var live = newTogether(title, false, role == "view")
+    live.BookId = "collab-" + session
+    live.Session.Model().Load(snapshot)
+    live.Session.Join(session, from)
+    const book = AddressBook {
+        Id = text.Copy(live.BookId) Name = text.Copy(title) Icon = "system-users-symbolic" ReadOnly = live.ReadOnly
+        Status = "" AccountName = i18n.Fill1(i18n.Tr("Shared by %s"), from) Kind = .Shared
+    }
+    PutSharedBook(book, col.NewVec<contacts.Contact>())
+    track(host, live)
+    loadShared(live)
+    text.Copy(live.BookId)
+}
+
+/// Stores a contact in a book another person shares.
+fn SaveShared(book String, contact contacts.Contact) Result<contacts.Contact, String> {
+    const live = TogetherFor(book) else { return .Err(i18n.Tr("The contact was not saved")) }
+    if live.ReadOnly return .Err(i18n.Tr("Only the owner can change this address book"))
+    var saved = contact.Clone()
+    if saved.Uid == "" { saved.Uid = gio.UuidStringRandom() }
+    saved.SourceId = text.Copy(book)
+    live.Cards.Set(saved.Uid, contacts.VCardSerialize(saved, false))
+    .Ok($saved)
+}
+
+/// Deletes a contact from a book another person shares.
+fn RemoveShared(book String, contact contacts.Contact) Result<bool, String> {
+    const live = TogetherFor(book) else { return .Ok(false) }
+    if live.ReadOnly return .Err(i18n.Tr("Only the owner can change this address book"))
+    live.Cards.Remove(contact.Uid)
+    .Ok(true)
+}

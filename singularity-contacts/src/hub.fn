@@ -1,0 +1,105 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sit.gio as gio
+import std.text
+import texts
+
+/// A message exchanged with a contact.
+struct MailRef implements col.Cloner<MailRef> {
+    Id i64
+    Subject String
+    Date i64
+    FromThem bool
+
+    fn Clone(self) MailRef { MailRef { Id = self.Id Subject = text.Copy(self.Subject) Date = self.Date FromThem = self.FromThem } }
+}
+
+/// An event shared with a contact.
+struct EventRef implements col.Cloner<EventRef> {
+    Title String
+    Calendar String
+    Id String
+    Start gio.DateTime
+    AllDay bool
+
+    fn Clone(self) EventRef {
+        EventRef {
+            Title = text.Copy(self.Title) Calendar = text.Copy(self.Calendar) Id = text.Copy(self.Id)
+            Start = self.Start.Clone() AllDay = self.AllDay
+        }
+    }
+}
+
+/// Asks the mail app for the last messages exchanged with any of the addresses.
+fn RecentMail(emails texts.List, limit i32, $done fn(col.Vec<MailRef>) void) void {
+    if emails.Len() == 0 || !sinty.CapabilityAvailable(sinty.ContractMail()) return
+    const parameters = sinty.VariantTuple2(sinty.VariantStrings(emails), sinty.VariantInt32(limit))
+    sinty.CallCapability(sinty.ContractMail(), "RecentMessagesWith", parameters, fn(reply Option<sinty.Variant>, problem String) void capture($done) {
+        discard problem
+        var list = col.NewVec<MailRef>()
+        match reply {
+            Some(answer): {
+                if answer.Is("(a(xsxb))") {
+                    const rows = answer.At(0)
+                    var index = 0
+                    while index < rows.Len() {
+                        const row = rows.At(index)
+                        index += 1
+                        list.Push(MailRef { Id = row.At(0).Int64() Subject = row.At(1).Text() Date = row.At(2).Int64() FromThem = row.At(3).Bool() })
+                    }
+                }
+            }
+            None: {}
+        }
+        done(list)
+    })
+}
+
+fn plainAddress(value String) String { texts.Replace(gio.Utf8Strdown(value), "mailto:", "") }
+
+fn sharesEvent(event sinty.CalendarEvent, wanted texts.List) bool {
+    if event.Organizer != "" && wanted.Contains(plainAddress(event.Organizer)) return true
+    var hit = false
+    event.Attendees.Each(fn(index i32, person sinty.CalendarAttendee) void capture(wanted, &hit) {
+        discard index
+        if wanted.Contains(plainAddress(person.Email)) { hit = true }
+    })
+    hit
+}
+
+/// Looks for the next events shared with any of the addresses, five at most.
+fn UpcomingTogether(emails texts.List, days i32, $done fn(col.Vec<EventRef>) void) void {
+    var wanted = texts.NewList()
+    var index = 0
+    while index < emails.Len() {
+        wanted.Append(gio.Utf8Strdown(emails.At(index)))
+        index += 1
+    }
+    if wanted.Len() == 0 return
+    const manager = sinty.CalendarManagerDefault()
+    sinty.LocalProviderRegisterAll(manager)
+    const now = gio.NewDateTimeNowLocal() else { return }
+    const end = now.AddDays(days) else { return }
+    manager.GetEvents(now, end, fn($events col.Vec<sinty.CalendarEvent>) void capture($wanted, $done) {
+        var shared = col.NewVec<EventRef>()
+        events.Each(fn(at i32, event sinty.CalendarEvent) void capture(wanted, &shared) {
+            discard at
+            if !sharesEvent(event, wanted) return
+            shared.Push(EventRef {
+                Title = text.Copy(event.Title) Calendar = text.Copy(event.CalendarId) Id = text.Copy(event.Id)
+                Start = event.StartTime.Clone() AllDay = event.AllDay
+            })
+        })
+        shared.Sort(fn(first EventRef, second EventRef) i32 {
+            const left = first.Start.ToUnixUsec()
+            const right = second.Start.ToUnixUsec()
+            if left < right return -1
+            if left > right return 1
+            0
+        })
+        shared.Truncate(5)
+        done(shared)
+    })
+}

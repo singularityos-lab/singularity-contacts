@@ -1,0 +1,462 @@
+package main
+
+import contacts
+import contactswidget
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import std.format
+import std.text
+import texts
+
+struct addressEditor {
+    root sit.Box
+    kind sinty.ChoiceButton
+    street sinty.EntryRow
+    postal sinty.EntryRow
+    city sinty.EntryRow
+    region sinty.EntryRow
+    country sinty.EntryRow
+
+    fn collect(self) contacts.PostalAddress {
+        contacts.PostalAddress {
+            Kind = ChosenKind(self.kind) Street = texts.Trim(self.street.Text()) City = texts.Trim(self.city.Text())
+            Region = texts.Trim(self.region.Text()) Postal = texts.Trim(self.postal.Text())
+            Country = texts.Trim(self.country.Text())
+        }
+    }
+}
+
+struct editorState {
+    contact contacts.Contact
+    addresses col.Vec<addressEditor>
+    writable texts.List
+    book Option<sinty.ChoiceButton>
+}
+
+@threadlocal
+var editors col.Map<editorState> = col.NewMap<editorState>()
+
+/// The form that changes a contact.
+struct Editor {
+    Root sit.Box
+    key String
+    window sit.Window
+    avatar contactswidget.ContactAvatar
+    given sinty.EntryRow
+    family sinty.EntryRow
+    nickname sinty.EntryRow
+    org sinty.EntryRow
+    job sinty.EntryRow
+    birthday sinty.EntryRow
+    note sit.TextView
+    phones FieldList
+    emails FieldList
+    urls FieldList
+    places sit.Box
+
+    /// Returns a second handle of the same form.
+    fn Handle(self) Editor {
+        Editor {
+            Root = self.Root key = text.Copy(self.key) window = self.window avatar = self.avatar given = self.given
+            family = self.family nickname = self.nickname org = self.org job = self.job birthday = self.birthday
+            note = self.note phones = self.phones.Handle() emails = self.emails.Handle() urls = self.urls.Handle()
+            places = self.places
+        }
+    }
+
+    fn change(self, change fn(&editorState) void) void {
+        const key = text.Copy(self.key)
+        editors.Edit(fn(&all col.Map<editorState>) void capture(key, change) { discard all.Edit(key, change) })
+    }
+
+    fn contact(self) contacts.Contact {
+        var found = contacts.NewContact()
+        self.change(fn(&state editorState) void capture(&found) { found = state.contact.Clone() })
+        found
+    }
+
+    /// Puts the cursor in the first field.
+    fn FocusFirst(self) void { discard self.given.GrabFocus() }
+
+    fn refreshAvatar(self) void {
+        var shown = contacts.NewContact()
+        shown.Given = self.given.Text()
+        shown.Family = self.family.Text()
+        shown.Photo = self.contact().Photo
+        self.avatar.SetContact(.Some($shown))
+    }
+
+    fn addAddress(self, address contacts.PostalAddress) void {
+        const root = sit.NewBox(.Vertical, 6)
+        const group = sinty.NewPreferencesGroup("")
+        const kind = NewKindMenu(address.Kind)
+        const head = sinty.NewActionRow(i18n.Tr("Address"), "")
+        head.AddSuffix(kind.Button)
+        const remove = NewRemoveButton()
+        const form = self.Handle()
+        discard remove.OnClicked(fn() void capture($form, root) { form.dropAddress(root) })
+        head.AddSuffix(remove)
+        group.AddRow(head.AsWidget())
+        const street = sinty.NewEntryRow(i18n.Tr("Street"), texts.Replace(address.Street, "\n", ", "))
+        const postal = sinty.NewEntryRow(i18n.Tr("Postal Code"), address.Postal)
+        const city = sinty.NewEntryRow(i18n.Tr("City"), address.City)
+        const region = sinty.NewEntryRow(i18n.Tr("Region"), address.Region)
+        const country = sinty.NewEntryRow(i18n.Tr("Country"), address.Country)
+        group.AddRow(street.AsWidget())
+        group.AddRow(postal.AsWidget())
+        group.AddRow(city.AsWidget())
+        group.AddRow(region.AsWidget())
+        group.AddRow(country.AsWidget())
+        root.Append(group.Root)
+        var pending Option<addressEditor> = .Some(addressEditor {
+            root = root kind = kind street = street postal = postal city = city region = region country = country
+        })
+        self.change(fn(&state editorState) void capture(&pending) {
+            const added = replace pending with .None else { return }
+            state.addresses.Push($added)
+        })
+        self.places.Append(root)
+    }
+
+    fn dropAddress(self, root sit.Box) void {
+        self.change(fn(&state editorState) void capture(root) {
+            var at = -1
+            state.addresses.Each(fn(index i32, item addressEditor) void capture(root, &at) { if item.root.Id() == root.Id() { at = index } })
+            if at >= 0 { discard state.addresses.RemoveAt(at) }
+        })
+        self.places.Remove(root)
+    }
+
+    fn photoMenu(self, anchor sit.Widget) void {
+        const menu = sinty.NewContextMenu(anchor)
+        const chosen = self.Handle()
+        menu.AddItem(i18n.Tr("Choose Picture…"), "image-x-generic-symbolic", fn() void capture($chosen) { chosen.choosePhoto() })
+        if self.contact().Photo != "" {
+            const cleared = self.Handle()
+            menu.AddItem(i18n.Tr("Remove Picture"), "user-trash-symbolic", fn() void capture($cleared) { cleared.setPhoto("") })
+        }
+        UnparentWhenClosed(menu)
+        menu.Popup()
+    }
+
+    fn setPhoto(self, photo String) void {
+        self.change(fn(&state editorState) void capture(photo) {
+            state.contact.Photo = text.Copy(photo)
+            if photo != "" { state.contact.PhotoType = "jpeg" }
+        })
+        self.refreshAvatar()
+    }
+
+    fn choosePhoto(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.Tr("Choose a Picture"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(i18n.Tr("Images"))
+        filter.AddMimeType("image/*")
+        dialog.SetFilters([filter])
+        const form = self.Handle()
+        dialog.OpenAsync(.Some(self.window), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($form) {
+            const path = asked.OpenFinish($result) else { return }
+            const photo = SquarePhoto(path) else { return }
+            form.setPhoto(photo)
+        })
+    }
+
+    /// Reads the form back into a contact.
+    fn Result(self) contacts.Contact {
+        var contact = self.contact()
+        contact.Given = texts.Trim(self.given.Text())
+        contact.Family = texts.Trim(self.family.Text())
+        contact.Formatted = ""
+        contact.Nickname = texts.Trim(self.nickname.Text())
+        contact.Org = texts.Trim(self.org.Text())
+        contact.Title = texts.Trim(self.job.Text())
+        contact.Phones = self.phones.Collect()
+        contact.Emails = self.emails.Collect()
+        contact.Urls = self.urls.Collect()
+        var addresses = col.NewVec<contacts.PostalAddress>()
+        var source = ""
+        self.change(fn(&state editorState) void capture(&addresses, &source) {
+            state.addresses.Each(fn(index i32, item addressEditor) void capture(&addresses) {
+                discard index
+                const address = item.collect()
+                if !address.IsEmpty() { addresses.Push($address) }
+            })
+            match state.book {
+                Some(menu): {
+                    const at = i32.From(menu.Selected()) else { return }
+                    if at < state.writable.Len() { source = state.writable.At(at) }
+                }
+                None: {}
+            }
+        })
+        contact.Addresses = addresses
+        contact.Birthday = ParseBirthday(self.birthday.Text())
+        contact.Note = texts.Trim(sit.TextBufferText(self.note.GetBuffer()))
+        if source != "" { contact.SourceId = source }
+        if contact.SourceId == "" { contact.SourceId = "local" }
+        contact
+    }
+
+    /// Keeps what the general widget capture cannot see: the rows, the picture and the book.
+    fn SaveDraft(self) sinty.Variant {
+        var kinds = texts.NewList()
+        var book u32 = 0
+        self.change(fn(&state editorState) void capture(&kinds, &book) {
+            state.addresses.Each(fn(index i32, item addressEditor) void capture(&kinds) {
+                discard index
+                kinds.Append(ChosenKind(item.kind))
+            })
+            match state.book {
+                Some(menu): { book = menu.Selected() }
+                None: {}
+            }
+        })
+        const contact = self.contact()
+        var draft = sinty.NewVariantBuilder("(asasasasssu)")
+        draft.Add(sinty.VariantStrings(self.phones.SaveKinds()))
+        draft.Add(sinty.VariantStrings(self.emails.SaveKinds()))
+        draft.Add(sinty.VariantStrings(self.urls.SaveKinds()))
+        draft.Add(sinty.VariantStrings(kinds))
+        draft.Add(sinty.VariantText(contact.Photo))
+        draft.Add(sinty.VariantText(contact.PhotoType))
+        draft.Add(sinty.VariantUint32(book))
+        draft.End()
+    }
+
+    /// Puts back what SaveDraft kept.
+    fn RestoreDraft(self, draft sinty.Variant) void {
+        if !draft.Is("(asasasasssu)") return
+        self.phones.RestoreKinds(draft.At(0).Strings())
+        self.emails.RestoreKinds(draft.At(1).Strings())
+        self.urls.RestoreKinds(draft.At(2).Strings())
+        var shown = col.NewVec<sit.Box>()
+        self.change(fn(&state editorState) void capture(&shown) {
+            state.addresses.Each(fn(index i32, item addressEditor) void capture(&shown) {
+                discard index
+                shown.Push(item.root)
+            })
+        })
+        const form = self.Handle()
+        shown.Each(fn(index i32, root sit.Box) void capture(form) {
+            discard index
+            form.dropAddress(root)
+        })
+        const kinds = draft.At(3).Strings()
+        var index = 0
+        while index < kinds.Len() {
+            var address = contacts.NewPostalAddress()
+            address.Kind = kinds.At(index)
+            self.addAddress(address)
+            index += 1
+        }
+        const photo = draft.At(4).Text()
+        const kind = draft.At(5).Text()
+        const book = draft.At(6).Uint32()
+        self.change(fn(&state editorState) void capture(photo, kind, book) {
+            state.contact.Photo = text.Copy(photo)
+            state.contact.PhotoType = text.Copy(kind)
+            match state.book {
+                Some(menu): menu.SetSelected(book)
+                None: {}
+            }
+        })
+        self.refreshAvatar()
+    }
+}
+
+/// Builds the form for a contact.
+fn NewEditor(window sit.Window, contact contacts.Contact) Editor {
+    const root = sit.NewBox(.Vertical, 18)
+    root.AddCssClass("contacts-editor")
+    const key = sinty.WidgetKey(root)
+    editors.Edit(fn(&all col.Map<editorState>) void capture(key, contact) {
+        all.Set(key, editorState {
+            contact = contact.Clone() addresses = col.NewVec<addressEditor>() writable = texts.NewList() book = .None
+        })
+    })
+    discard root.OnDestroy(fn() void capture(key) {
+        editors.Edit(fn(&all col.Map<editorState>) void capture(key) { discard all.Remove(key) })
+    })
+    var given = text.Copy(contact.Given)
+    var family = text.Copy(contact.Family)
+    if given == "" && family == "" && contact.Formatted != "" {
+        const words = texts.Cut(texts.Trim(contact.Formatted), " ")
+        given = text.Copy(words.Before)
+        family = text.Copy(words.After)
+    }
+    const note = sit.NewTextView()
+    const avatar = contactswidget.NewContactAvatar(112)
+    const form = Editor {
+        Root = root key = text.Copy(key) window = window avatar = avatar
+        given = sinty.NewEntryRow(i18n.Tr("First Name"), given) family = sinty.NewEntryRow(i18n.Tr("Last Name"), family)
+        nickname = sinty.NewEntryRow(i18n.Tr("Nickname"), contact.Nickname) org = sinty.NewEntryRow(i18n.Tr("Company"), contact.Org)
+        job = sinty.NewEntryRow(i18n.Tr("Job Title"), contact.Title)
+        birthday = sinty.NewEntryRow(i18n.Tr("Birthday, for example 1990-05-21"), contact.Birthday) note = note
+        phones = NewFieldList(i18n.Tr("Phone"), i18n.Tr("Number"), .Phone, true, "cell")
+        emails = NewFieldList(i18n.Tr("Email"), i18n.Tr("Address"), .Email, true, "home")
+        urls = NewFieldList(i18n.Tr("Website"), "https://", .Url, false, "home") places = sit.NewBox(.Vertical, 10)
+    }
+
+    const photoBox = sit.NewBox(.Vertical, 8)
+    photoBox.SetHalign(.Center)
+    avatar.SetContact(.Some(contact.Clone()))
+    const photo = sit.NewButton()
+    photo.AddCssClass("contacts-photo-button")
+    photo.SetChild(avatar.Widget)
+    photo.SetTooltipText(i18n.Tr("Change Photo"))
+    const pictured = form.Handle()
+    discard photo.OnClicked(fn() void capture($pictured, photo) { pictured.photoMenu(photo) })
+    photoBox.Append(photo)
+    root.Append(photoBox)
+
+    const names = sinty.NewPreferencesGroup(i18n.Tr("Name"))
+    names.AddRow(form.given.AsWidget())
+    names.AddRow(form.family.AsWidget())
+    names.AddRow(form.nickname.AsWidget())
+    const first = form.Handle()
+    form.given.OnChanged(fn() void capture($first) { first.refreshAvatar() })
+    const last = form.Handle()
+    form.family.OnChanged(fn() void capture($last) { last.refreshAvatar() })
+    root.Append(names.Root)
+
+    const work = sinty.NewPreferencesGroup(i18n.Tr("Work"))
+    work.AddRow(form.org.AsWidget())
+    work.AddRow(form.job.AsWidget())
+    root.Append(work.Root)
+
+    fillFields(form.phones, contact.Phones, "cell")
+    root.Append(form.phones.Root)
+    fillFields(form.emails, contact.Emails, "home")
+    root.Append(form.emails.Root)
+
+    contact.Addresses.Each(fn(index i32, address contacts.PostalAddress) void capture(form) {
+        discard index
+        form.addAddress(address)
+    })
+    root.Append(form.places)
+    const add = sit.NewButtonWithLabel(i18n.Tr("Add Address"))
+    add.AddCssClass("contacts-add-field")
+    add.SetHalign(.Start)
+    const placed = form.Handle()
+    discard add.OnClicked(fn() void capture($placed) { placed.addAddress(contacts.NewPostalAddress()) })
+    root.Append(add)
+
+    fillFields(form.urls, contact.Urls, "")
+    root.Append(form.urls.Root)
+
+    const more = sinty.NewPreferencesGroup(i18n.Tr("More"))
+    more.AddRow(form.birthday.AsWidget())
+    root.Append(more.Root)
+
+    const title = sit.NewLabel(i18n.Tr("Notes"))
+    title.SetXalign(0.0)
+    title.AddCssClass("contacts-section")
+    root.Append(title)
+    note.SetWrapMode(.WordChar)
+    note.AddCssClass("contacts-note-edit")
+    note.GetBuffer().SetText(contact.Note, -1)
+    note.SetSizeRequest(-1, 90)
+    root.Append(note)
+    if contact.Href == "" { addBookChoice(form, contact.SourceId) }
+    form
+}
+
+fn fillFields(list FieldList, fields col.Vec<contacts.Field>, blank String) void {
+    fields.Each(fn(index i32, field contacts.Field) void capture(list) {
+        discard index
+        discard list.AddField(field)
+    })
+    if fields.Len() == 0 && blank != "" { discard list.AddField(contacts.NewField(blank, "")) }
+}
+
+fn addBookChoice(form Editor, source String) void {
+    var labels = texts.NewList()
+    var ids = texts.NewList()
+    var selected u32 = 0
+    Books().Each(fn(index i32, book AddressBook) void capture(source, &labels, &ids, &selected) {
+        discard index
+        if book.ReadOnly return
+        if text.Equal(book.Id, source) { selected = u32.From(ids.Len()) else { 0 } }
+        labels.Append(book.FullName())
+        ids.Append(text.Copy(book.Id))
+    })
+    if ids.Len() < 2 return
+    const menu = sinty.NewChoiceButtonFromStrings(labels)
+    menu.SetSelected(selected)
+    menu.AsWidget().SetValign(.Center)
+    form.change(fn(&state editorState) void capture(menu, ids) {
+        state.book = .Some(menu)
+        state.writable = ids.Copy()
+    })
+    const group = sinty.NewPreferencesGroup("")
+    const row = sinty.NewActionRow(i18n.Tr("Save In"), "")
+    row.AddSuffix(menu.Button)
+    group.AddRow(row.AsWidget())
+    form.Root.Append(group.Root)
+}
+
+/// Removes a menu from its parent once it closed.
+fn UnparentWhenClosed(menu sinty.ContextMenu) void {
+    const popover = menu.Popover
+    discard popover.OnClosed(fn() void capture(popover) {
+        discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(popover) {
+            popover.Unparent()
+            false
+        })
+    })
+}
+
+fn leadingNumber(value String) i32 {
+    var number = 0
+    var index u64 = 0
+    const word = texts.TrimSpace(value)
+    while index < text.ByteLen(word) && index < 8 {
+        const code = texts.ByteAt(word, index)
+        if code < 48 || code > 57 return number
+        const digit = i32.From(code - 48) else { 0 }
+        number = number * 10 + digit
+        index += 1
+    }
+    number
+}
+
+fn padded(value i32, width u64) String {
+    const digits = format.I32(value)
+    var zeros = ""
+    var count = text.ByteLen(digits)
+    while count < width {
+        zeros += "0"
+        count += 1
+    }
+    zeros + digits
+}
+
+fn validDay(month i32, day i32) bool { month >= 1 && month <= 12 && day >= 1 && day <= 31 }
+
+/// Reads a birthday typed by hand; unknown forms stay as they are.
+fn ParseBirthday(value String) String {
+    const typed = texts.Trim(value)
+    if typed == "" return ""
+    if text.StartsWith(typed, "--") return contacts.NormalizeDate(typed)
+    const parts = texts.Split(texts.Replace(texts.Replace(typed, ".", "-"), "/", "-"), 45)
+    if parts.Len() == 3 {
+        const first = leadingNumber(parts.At(0))
+        const month = leadingNumber(parts.At(1))
+        const last = leadingNumber(parts.At(2))
+        const yearFirst = text.ByteLen(parts.At(0)) == 4
+        const short = if last > 30 { 1900 + last } else { 2000 + last }
+        const ending = if last < 100 { short } else { last }
+        const year = if yearFirst { first } else { ending }
+        const day = if yearFirst { last } else { first }
+        if validDay(month, day) && year > 1800 return padded(year, 4) + "-" + padded(month, 2) + "-" + padded(day, 2)
+    }
+    if parts.Len() == 2 {
+        const day = leadingNumber(parts.At(0))
+        const month = leadingNumber(parts.At(1))
+        if validDay(month, day) return "--" + padded(month, 2) + "-" + padded(day, 2)
+    }
+    typed
+}

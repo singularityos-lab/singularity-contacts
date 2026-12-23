@@ -1,0 +1,518 @@
+package main
+
+import contacts
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.services as services
+import sit
+import sit.gio as gio
+import std.bytes
+import std.format
+import std.fs
+import std.text
+import texts
+
+/// Where the contacts of a book live.
+enum BookKind {
+    Local
+    Account
+    Shared
+}
+
+/// What an address book shows of itself.
+struct AddressBook implements col.Cloner<AddressBook> {
+    Id String
+    Name String
+    Icon String
+    ReadOnly bool
+    Status String
+    AccountName String
+    Kind BookKind
+
+    fn Clone(self) AddressBook {
+        AddressBook {
+            Id = text.Copy(self.Id) Name = text.Copy(self.Name) Icon = text.Copy(self.Icon) ReadOnly = self.ReadOnly
+            Status = text.Copy(self.Status) AccountName = text.Copy(self.AccountName) Kind = self.Kind
+        }
+    }
+
+    /// The name with the account it comes from.
+    fn FullName(self) String {
+        if self.AccountName == "" return text.Copy(self.Name)
+        i18n.Fill2(i18n.Tr("%s, %s"), self.Name, self.AccountName)
+    }
+}
+
+struct bookEntry implements col.Cloner<bookEntry> {
+    book AddressBook
+    list col.Vec<contacts.Contact>
+    remote Option<services.CalendarRemote>
+    stamp String
+
+    fn Clone(self) bookEntry {
+        bookEntry {
+            book = self.book.Clone() list = col.CloneVec(self.list) stamp = text.Copy(self.stamp)
+            remote = match self.remote {
+                Some(found): .Some(found.Clone())
+                None: .None
+            }
+        }
+    }
+}
+
+struct libraryState {
+    entries col.Vec<bookEntry>
+    changed sinty.Handlers
+    started bool
+    following bool
+    watch Option<sinty.FileWatch>
+    reload u32
+    writing i32
+}
+
+@threadlocal
+var library libraryState = libraryState {
+    entries = col.NewVec<bookEntry>()
+    changed = sinty.NewHandlers()
+    started = false
+    following = false
+    watch = .None
+    reload = 0
+    writing = 0
+}
+
+fn changeLibrary(change fn(&libraryState) void) void {
+    library.Edit(fn(&state libraryState) void capture(change) { change(&state) })
+}
+
+/// The folder that holds the contacts saved on this computer.
+fn LocalDirectory() String { gio.XdgUserDataDir() + "/singularity/contacts" }
+
+/// Runs a handler after every change of the books or their contacts.
+fn OnLibraryChanged($handler fn() void) i32 {
+    var pending Option<fn() void> = .Some(handler)
+    library.Edit(fn(&state libraryState) i32 capture(&pending) {
+        const callback = replace pending with .None else { return 0 }
+        state.changed.Add($callback)
+    })
+}
+
+/// Stops a handler added with OnLibraryChanged.
+fn DisconnectLibrary(id i32) void { changeLibrary(fn(&state libraryState) void capture(id) { state.changed.Remove(id) }) }
+
+fn emitLibrary() void {
+    const batch = library.Edit(fn(&state libraryState) sinty.HandlerBatch { state.changed.Take() })
+    batch.Call()
+    var restored Option<sinty.HandlerBatch> = .Some(batch)
+    changeLibrary(fn(&state libraryState) void capture(&restored) {
+        const back = replace restored with .None else { return }
+        state.changed.Restore($back)
+    })
+}
+
+fn entryIndex(state libraryState, id String) i32 {
+    var found = -1
+    state.entries.Each(fn(index i32, entry bookEntry) void capture(id, &found) {
+        if text.Equal(entry.book.Id, id) { found = index }
+    })
+    found
+}
+
+fn putEntry($entry bookEntry) void {
+    var pending Option<bookEntry> = .Some(entry)
+    changeLibrary(fn(&state libraryState) void capture(&pending) {
+        const taken = replace pending with .None else { return }
+        const at = entryIndex(state, taken.book.Id)
+        if at >= 0 {
+            state.entries.Put(at, $taken)
+            return
+        }
+        state.entries.Push($taken)
+    })
+}
+
+fn dropEntry(id String) void {
+    changeLibrary(fn(&state libraryState) void capture(id) {
+        const at = entryIndex(state, id)
+        if at >= 0 { discard state.entries.RemoveAt(at) }
+    })
+}
+
+/// Lists the address books in the order the sidebar shows them.
+fn Books() col.Vec<AddressBook> {
+    library.With(fn(state libraryState) col.Vec<AddressBook> {
+        var list = col.NewVec<AddressBook>()
+        state.entries.Each(fn(index i32, entry bookEntry) void capture(&list) {
+            discard index
+            list.Push(entry.book.Clone())
+        })
+        list
+    })
+}
+
+/// Finds an address book.
+fn BookOf(id String) Option<AddressBook> {
+    library.With(fn(state libraryState) Option<AddressBook> capture(id) {
+        const at = entryIndex(state, id)
+        if at < 0 return .None
+        .Some(col.At(state.entries, at).book.Clone())
+    })
+}
+
+/// Lists the contacts of one address book.
+fn BookContacts(id String) col.Vec<contacts.Contact> {
+    library.With(fn(state libraryState) col.Vec<contacts.Contact> capture(id) {
+        var list = col.NewVec<contacts.Contact>()
+        state.entries.Each(fn(index i32, entry bookEntry) void capture(id, &list) {
+            discard index
+            if text.Equal(entry.book.Id, id) { list = col.CloneVec(entry.list) }
+        })
+        list
+    })
+}
+
+/// Counts the contacts of one address book.
+fn BookSize(id String) i32 {
+    library.With(fn(state libraryState) i32 capture(id) {
+        var size = 0
+        state.entries.Each(fn(index i32, entry bookEntry) void capture(id, &size) {
+            discard index
+            if text.Equal(entry.book.Id, id) { size = entry.list.Len() }
+        })
+        size
+    })
+}
+
+/// Tells whether the first look at the online accounts is over.
+fn LibraryStarted() bool { library.With(fn(state libraryState) bool { state.started }) }
+
+struct sortedContact {
+    key String
+    contact contacts.Contact
+}
+
+/// Lists the contacts of every book by name.
+fn AllContacts() col.Vec<contacts.Contact> {
+    var keyed = library.With(fn(state libraryState) col.Vec<sortedContact> {
+        var list = col.NewVec<sortedContact>()
+        state.entries.Each(fn(index i32, entry bookEntry) void capture(&list) {
+            discard index
+            entry.list.Each(fn(at i32, contact contacts.Contact) void capture(&list) {
+                discard at
+                list.Push(sortedContact { key = contact.SortKey() contact = contact.Clone() })
+            })
+        })
+        list
+    })
+    keyed.Sort(fn(first sortedContact, second sortedContact) i32 { text.Compare(first.key, second.key) })
+    var list = col.NewVec<contacts.Contact>()
+    keyed.Each(fn(index i32, item sortedContact) void capture(&list) {
+        discard index
+        list.Push(item.contact.Clone())
+    })
+    list
+}
+
+/// The key that names a contact across books.
+fn ContactKey(contact contacts.Contact) String { contact.SourceId + "/" + contact.Uid }
+
+/// Finds a contact by the key of ContactKey.
+fn ContactByKey(key String) Option<contacts.Contact> {
+    library.With(fn(state libraryState) Option<contacts.Contact> capture(key) {
+        var found Option<contacts.Contact> = .None
+        state.entries.Each(fn(index i32, entry bookEntry) void capture(key, &found) {
+            discard index
+            entry.list.Each(fn(at i32, contact contacts.Contact) void capture(key, &found) {
+                discard at
+                if text.Equal(ContactKey(contact), key) { found = .Some(contact.Clone()) }
+            })
+        })
+        found
+    })
+}
+
+fn localBook() AddressBook {
+    AddressBook {
+        Id = "local" Name = i18n.Tr("On This Computer") Icon = "computer-symbolic" ReadOnly = false
+        Status = "" AccountName = "" Kind = .Local
+    }
+}
+
+/// Reads the contacts of every card in a folder.
+fn ReadContactFolder(directory String) col.Vec<contacts.Contact> {
+    var list = col.NewVec<contacts.Contact>()
+    const names = folderNames(directory)
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(name, ".vcf") { continue }
+        const card = readText(directory + "/" + name) else { continue }
+        contacts.VCardParse(card).Each(fn(at i32, contact contacts.Contact) void capture(name, &list) {
+            discard at
+            var found = contact.Clone()
+            found.SourceId = "local"
+            found.Href = text.Copy(name)
+            list.Push($found)
+        })
+    }
+    list
+}
+
+fn folderNames(directory String) texts.List {
+    var names = texts.NewList()
+    const opened = fs.OpenDir(directory) else { return names }
+    var reader = opened
+    while true {
+        const next = reader.Next() else { break }
+        const name = next else { break }
+        names.Append($name)
+    }
+    names
+}
+
+fn readText(path String) Option<String> {
+    const data = gio.FileGetContents(path) else { return .None }
+    const card = data.Text() else { return .None }
+    .Some(card)
+}
+
+fn loadLocal() void {
+    putEntry(bookEntry { book = localBook() list = ReadContactFolder(LocalDirectory()) remote = .None stamp = "" })
+    emitLibrary()
+}
+
+fn watchLocal() void {
+    const opened = sinty.WatchPath(LocalDirectory(), true, fn(path String, other String, event sinty.FileEvent) void {
+        discard path
+        discard other
+        discard event
+        const writing = library.With(fn(state libraryState) bool { state.writing > 0 })
+        if !writing { scheduleReload() }
+    })
+    const watch = opened else { return }
+    var pending Option<sinty.FileWatch> = .Some(watch)
+    changeLibrary(fn(&state libraryState) void capture(&pending) { state.watch = replace pending with .None })
+}
+
+fn scheduleReload() void {
+    const waiting = library.Edit(fn(&state libraryState) u32 {
+        const id = state.reload
+        state.reload = 0
+        id
+    })
+    if waiting != 0 { discard sit.RemoveSource(waiting) }
+    const id = sit.AddTimeout(sit.PriorityDefault(), 300, fn() bool {
+        changeLibrary(fn(&state libraryState) void { state.reload = 0 })
+        loadLocal()
+        false
+    })
+    changeLibrary(fn(&state libraryState) void capture(id) { state.reload = id })
+}
+
+fn beginWriting() void {
+    changeLibrary(fn(&state libraryState) void { state.writing += 1 })
+    discard sit.AddTimeout(sit.PriorityDefault(), 500, fn() bool {
+        changeLibrary(fn(&state libraryState) void { state.writing -= 1 })
+        false
+    })
+}
+
+/// Loads the books of this computer, then those of the online accounts.
+fn StartLibrary() void {
+    discard gio.MkdirWithParents(LocalDirectory(), 448)
+    watchLocal()
+    loadLocal()
+    discard services.ConnectCollections("contacts", fn() void { syncAccounts() })
+    services.StartAccountCollections("contacts")
+}
+
+fn mirrorStamp(remote services.CalendarRemote) String {
+    const stamp = sinty.ReadFileStamp(remote.MirrorPath()) else { return "" }
+    format.I64(stamp.Size) + "." + format.I64(stamp.Seconds) + "." + format.I32(stamp.Micros)
+}
+
+fn accountBook(remote services.CalendarRemote) void {
+    const book = AccountBookOf(remote)
+    const stamp = mirrorStamp(remote)
+    const id = text.Copy(book.Id)
+    const same = library.With(fn(state libraryState) bool capture(id, stamp) {
+        const at = entryIndex(state, id)
+        at >= 0 && stamp != "" && text.Equal(col.At(state.entries, at).stamp, stamp)
+    })
+    const list = if same { BookContacts(id) } else { ReadAccountContacts(remote) }
+    putEntry(bookEntry { book = book list = list remote = .Some(remote.Clone()) stamp = stamp })
+}
+
+fn syncAccounts() void {
+    var known = texts.NewList()
+    const accounts = services.CollectionAccounts("contacts")
+    var index = 0
+    while index < accounts.Len() {
+        const remotes = services.AccountCollections(accounts.At(index), "contacts")
+        index += 1
+        var at = 0
+        while at < remotes.Len() {
+            const remote = col.At(remotes, at)
+            at += 1
+            accountBook(remote)
+            known.Append(AccountBookId(remote))
+        }
+    }
+    const books = Books()
+    books.Each(fn(at i32, book AddressBook) void capture(known) {
+        discard at
+        if book.Kind == .Account && !known.Contains(book.Id) { dropEntry(book.Id) }
+    })
+    const ready = services.AccountCollectionsReady("contacts")
+    changeLibrary(fn(&state libraryState) void capture(ready) {
+        state.entries.Sort(compareBooks)
+        if ready { state.started = true }
+    })
+    emitLibrary()
+}
+
+fn compareBooks(first bookEntry, second bookEntry) i32 {
+    if first.book.Kind == .Local return -1
+    if second.book.Kind == .Local return 1
+    const accounts = text.Compare(gio.Utf8Casefold(first.book.AccountName), gio.Utf8Casefold(second.book.AccountName))
+    if accounts != 0 return accounts
+    text.Compare(gio.Utf8Casefold(first.book.Name), gio.Utf8Casefold(second.book.Name))
+}
+
+/// Reads this computer again and syncs the online accounts.
+fn RefreshLibrary() void {
+    loadLocal()
+    services.RefreshAccountCollections("contacts")
+}
+
+fn safeName(uid String) String {
+    var name = ""
+    var index u64 = 0
+    while index < text.ByteLen(uid) {
+        const code = texts.ByteAt(uid, index)
+        const letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+        const plain = letter || (code >= 48 && code <= 57) || code == 45 || code == 95
+        name += if plain { texts.Slice(uid, index, index + 1) } else { "_" }
+        index += 1
+    }
+    name
+}
+
+/// The file a contact of this computer is saved in.
+fn LocalPath(contact contacts.Contact) String { LocalDirectory() + "/" + contact.Href }
+
+fn saveLocal(contact contacts.Contact) Result<contacts.Contact, String> {
+    var saved = contact.Clone()
+    if saved.Uid == "" { saved.Uid = gio.UuidStringRandom() }
+    saved.SourceId = "local"
+    if saved.Href == "" { saved.Href = safeName(saved.Uid) + ".vcf" }
+    beginWriting()
+    match gio.FileSetContents(LocalPath(saved), bytes.FromText(contacts.VCardSerialize(saved, true))) {
+        Ok: {}
+        Err(problem): { return .Err(text.Copy(problem.Message)) }
+    }
+    .Ok($saved)
+}
+
+fn remoteOf(id String) Option<services.CalendarRemote> {
+    library.With(fn(state libraryState) Option<services.CalendarRemote> capture(id) {
+        const at = entryIndex(state, id)
+        if at < 0 return .None
+        match col.At(state.entries, at).remote {
+            Some(found): .Some(found.Clone())
+            None: .None
+        }
+    })
+}
+
+fn replaceContact(book String, contact contacts.Contact) void {
+    changeLibrary(fn(&state libraryState) void capture(book, contact) {
+        const at = entryIndex(state, book)
+        if at < 0 return
+        state.entries.Edit(at, fn(&entry bookEntry) void capture(contact) {
+            var place = -1
+            entry.list.Each(fn(index i32, other contacts.Contact) void capture(contact, &place) {
+                if place < 0 && text.Equal(other.Uid, contact.Uid) { place = index }
+            })
+            if place >= 0 {
+                entry.list.Put(place, contact.Clone())
+                return
+            }
+            entry.list.Push(contact.Clone())
+        })
+    })
+}
+
+fn removeContact(book String, uid String) void {
+    changeLibrary(fn(&state libraryState) void capture(book, uid) {
+        const at = entryIndex(state, book)
+        if at < 0 return
+        state.entries.Edit(at, fn(&entry bookEntry) void capture(uid) {
+            var place = -1
+            entry.list.Each(fn(index i32, other contacts.Contact) void capture(uid, &place) {
+                if place < 0 && text.Equal(other.Uid, uid) { place = index }
+            })
+            if place >= 0 { discard entry.list.RemoveAt(place) }
+        })
+    })
+}
+
+/// Saves a contact in a book and returns it with the identifiers it got.
+fn SaveContact(book String, contact contacts.Contact) Result<contacts.Contact, String> {
+    const target = BookOf(book) else { return .Err(i18n.Tr("The contact was not saved")) }
+    match target.Kind {
+        Local: {
+            const saved = saveLocal(contact) else problem { return .Err($problem) }
+            replaceContact(book, saved)
+            emitLibrary()
+            .Ok($saved)
+        }
+        Account: {
+            const remote = remoteOf(book) else { return .Err(i18n.Tr("The contact was not saved")) }
+            SaveToAccount(remote, contact)
+        }
+        Shared: {
+            const saved = SaveShared(book, contact) else problem { return .Err($problem) }
+            replaceContact(book, saved)
+            emitLibrary()
+            .Ok($saved)
+        }
+    }
+}
+
+/// Deletes a contact from the book it belongs to.
+fn RemoveContact(book String, contact contacts.Contact) Result<void, String> {
+    const target = BookOf(book) else { return .Ok }
+    match target.Kind {
+        Local: {
+            beginWriting()
+            const name = if contact.Href != "" { text.Copy(contact.Href) } else { safeName(contact.Uid) + ".vcf" }
+            discard gio.Unlink(LocalDirectory() + "/" + name)
+        }
+        Account: {
+            const remote = remoteOf(book) else { return .Ok }
+            return RemoveFromAccount(remote, contact)
+        }
+        Shared: {
+            const removed = RemoveShared(book, contact) else problem { return .Err($problem) }
+            discard removed
+        }
+    }
+    removeContact(book, contact.Uid)
+    emitLibrary()
+    .Ok
+}
+
+/// Adds or refreshes a book another person shares.
+fn PutSharedBook(book AddressBook, list col.Vec<contacts.Contact>) void {
+    putEntry(bookEntry { book = book.Clone() list = col.CloneVec(list) remote = .None stamp = "" })
+    emitLibrary()
+}
+
+/// Removes a book another person shared.
+fn DropSharedBook(id String) void {
+    dropEntry(id)
+    emitLibrary()
+}

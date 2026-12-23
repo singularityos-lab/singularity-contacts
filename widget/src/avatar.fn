@@ -1,0 +1,122 @@
+package contactswidget
+
+import contacts
+import sinty
+import sinty.collections as col
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+struct avatarState {
+    texture Option<sit.Texture>
+    initials String
+    seed String
+}
+
+@threadlocal
+var avatars col.Map<avatarState> = col.NewMap<avatarState>()
+
+/// A round picture of a contact, or its initials on a color.
+struct ContactAvatar {
+    Widget sit.WidgetRef
+
+    /// Shows a contact, or an empty avatar.
+    fn SetContact(self, contact Option<contacts.Contact>) void {
+        var texture Option<sit.Texture> = .None
+        var initials = ""
+        var seed = ""
+        match contact {
+            Some(found): {
+                initials = found.Initials()
+                seed = found.DisplayName()
+                if found.Photo != "" {
+                    match sit.NewTextureFromBytes(found.PhotoBytes()) {
+                        Ok(loaded): { texture = .Some(loaded) }
+                        Err(problem): { discard problem }
+                    }
+                }
+            }
+            None: {}
+        }
+        const key = sinty.WidgetKey(self.Widget)
+        avatars.Edit(fn(&all col.Map<avatarState>) void capture(key, texture, initials, seed) {
+            all.Set(key, avatarState { texture = texture initials = text.Copy(initials) seed = text.Copy(seed) })
+        })
+        self.Widget.QueueDraw()
+    }
+}
+
+fn avatarColor(seed String) sit.Rgba {
+    const colors = texts.Split("#3584e4,#2190a4,#3a944a,#c88800,#ed5b00,#e62d42,#d56199,#9141ac,#6f8396,#986a44", 44)
+    const at = i32.From(gio.StrHash(seed) % 10) else { 0 }
+    const color = sit.ParseRgba(colors.At(at)) else { sit.Rgba { Red = 0.2 Green = 0.5 Blue = 0.9 Alpha = 1.0 } }
+    color
+}
+
+fn drawAvatar(widget sit.WidgetRef, key String, snapshot sinty.Snapshot, width i32, height i32) void {
+    const side = f64.From(if width < height { width } else { height })
+    const left = (f64.From(width) - side) / 2.0
+    const top = (f64.From(height) - side) / 2.0
+    var texture Option<sit.Texture> = .None
+    var initials = ""
+    var seed = ""
+    avatars.With(fn(all col.Map<avatarState>) void capture(key, &texture, &initials, &seed) {
+        discard all.Visit(key, fn(state avatarState) void capture(&texture, &initials, &seed) {
+            texture = state.texture
+            initials = text.Copy(state.initials)
+            seed = text.Copy(state.seed)
+        })
+    })
+    snapshot.PushRoundedClip(left, top, side, side, side / 2.0)
+    match texture {
+        Some(picture): {
+            const wide = f64.From(picture.GetWidth())
+            const tall = f64.From(picture.GetHeight())
+            const across = side / wide
+            const down = side / tall
+            const scale = if across > down { across } else { down }
+            snapshot.Save()
+            snapshot.Translate(left + (side - wide * scale) / 2.0, top + (side - tall * scale) / 2.0)
+            snapshot.Paintable(picture, wide * scale, tall * scale)
+            snapshot.Restore()
+        }
+        None: {
+            snapshot.Native.AppendColor(avatarColor(seed), left, top, side, side)
+            const letters = if initials != "" { initials } else { "?" }
+            snapshot.Native.AppendCairo(left, top, side, side, fn(canvas sit.Canvas) void capture(widget, letters, left, top, side) {
+                var layout = widget.CreatePangoLayout(letters)
+                var font = sit.NewFontDescription()
+                font.SetFamily("Sans")
+                font.SetWeight(.Bold)
+                font.SetAbsoluteSize(side * 0.38 * 1024.0)
+                layout.SetFontDescription(font)
+                const size = layout.PixelSize()
+                canvas.SetSourceRgb(1.0, 1.0, 1.0)
+                canvas.MoveTo(left + (side - f64.From(size.Width)) / 2.0, top + (side - f64.From(size.Height)) / 2.0)
+                sit.ShowLayout(canvas, &layout)
+            })
+        }
+    }
+    snapshot.Pop()
+}
+
+/// Makes an avatar of a given size.
+fn NewContactAvatar(size i32) ContactAvatar {
+    const custom = sinty.NewCustomWidget("contact-avatar")
+    const widget = custom.Widget.AsWidget()
+    const key = sinty.WidgetKey(widget)
+    custom.OnMeasure(fn(orientation i32, forSize i32) sinty.Measure capture(size) {
+        discard orientation
+        discard forSize
+        sinty.Measure { Minimum = size Natural = size }
+    })
+    const drawn = text.Copy(key)
+    custom.OnDraw(fn(snapshot sinty.Snapshot, width i32, height i32) void capture(widget, $drawn) {
+        drawAvatar(widget, drawn, snapshot, width, height)
+    })
+    discard widget.OnDestroy(fn() void capture($key) {
+        avatars.Edit(fn(&all col.Map<avatarState>) void capture(key) { discard all.Remove(key) })
+    })
+    ContactAvatar { Widget = widget }
+}

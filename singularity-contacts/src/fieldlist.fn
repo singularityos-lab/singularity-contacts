@@ -1,0 +1,209 @@
+package main
+
+import contacts
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import std.text
+import texts
+
+/// The kinds a number, address or link can have, in menu order.
+fn Kinds() texts.List { texts.Split("cell,home,work,main,fax,other", 44) }
+
+/// The names of the kinds in menu order.
+fn KindLabels() texts.List {
+    var labels = texts.NewList()
+    labels.Append(i18n.Tr("Mobile"))
+    labels.Append(i18n.Tr("Home"))
+    labels.Append(i18n.Tr("Work"))
+    labels.Append(i18n.Tr("Main"))
+    labels.Append(i18n.Tr("Fax"))
+    labels.Append(i18n.Tr("Other"))
+    labels
+}
+
+/// The menu position of a kind; unknown kinds count as other.
+fn KindIndex(kind String) u32 {
+    const at = u32.From(Kinds().Find(kind)) else { return 5 }
+    if at > 5 return 5
+    at
+}
+
+/// The kind a menu shows as chosen.
+fn ChosenKind(menu sinty.ChoiceButton) String {
+    const at = i32.From(menu.Selected()) else { return "other" }
+    if at > 5 return "other"
+    Kinds().At(at)
+}
+
+/// Makes the menu that chooses a kind.
+fn NewKindMenu(kind String) sinty.ChoiceButton {
+    const menu = sinty.NewChoiceButtonFromStrings(KindLabels())
+    menu.SetSelected(KindIndex(kind))
+    menu.AsWidget().SetValign(.Center)
+    menu
+}
+
+/// Makes the flat button that removes a row.
+fn NewRemoveButton() sit.Button {
+    const button = sit.NewButtonFromIconName("list-remove-symbolic")
+    button.AddCssClass("flat")
+    button.SetValign(.Center)
+    button.SetTooltipText(i18n.Tr("Remove"))
+    button
+}
+
+struct fieldRow {
+    box sit.Box
+    entry sit.Entry
+    kind Option<sinty.ChoiceButton>
+}
+
+@threadlocal
+var fieldRows col.Map<col.Vec<fieldRow>> = col.NewMap<col.Vec<fieldRow>>()
+
+/// An editable list of phone numbers, addresses or links.
+struct FieldList {
+    Root sit.Box
+    group sinty.PreferencesGroup
+    key String
+    placeholder String
+    purpose sit.InputPurpose
+    withKind bool
+    defaultKind String
+
+    /// Returns a second handle of the same list.
+    fn Handle(self) FieldList {
+        FieldList {
+            Root = self.Root group = self.group key = text.Copy(self.key) placeholder = text.Copy(self.placeholder)
+            purpose = self.purpose withKind = self.withKind defaultKind = text.Copy(self.defaultKind)
+        }
+    }
+
+    /// Adds a row and returns its text field.
+    fn AddField(self, field contacts.Field) sit.Entry {
+        const row = sit.NewBox(.Horizontal, 8)
+        row.AddCssClass("contacts-field-row")
+        var kind Option<sinty.ChoiceButton> = .None
+        if self.withKind {
+            const menu = NewKindMenu(field.Kind)
+            row.Append(menu.Button)
+            kind = .Some(menu)
+        }
+        const entry = sit.NewEntry()
+        entry.SetText(field.Value)
+        entry.SetPlaceholderText(self.placeholder)
+        entry.SetInputPurpose(self.purpose)
+        entry.SetHexpand(true)
+        entry.SetInputHints(sit.InputHintsNoSpellcheck())
+        row.Append(entry)
+        const remove = NewRemoveButton()
+        const list = self.Handle()
+        discard remove.OnClicked(fn() void capture($list, row) { list.dropRow(row) })
+        row.Append(remove)
+        var pending Option<fieldRow> = .Some(fieldRow { box = row entry = entry kind = kind })
+        const key = text.Copy(self.key)
+        fieldRows.Edit(fn(&all col.Map<col.Vec<fieldRow>>) void capture(key, &pending) {
+            discard all.Edit(key, fn(&rows col.Vec<fieldRow>) void capture(&pending) {
+                const added = replace pending with .None else { return }
+                rows.Push($added)
+            })
+        })
+        self.group.AddRow(row)
+        entry
+    }
+
+    fn dropRow(self, box sit.Box) void {
+        const key = text.Copy(self.key)
+        fieldRows.Edit(fn(&all col.Map<col.Vec<fieldRow>>) void capture(key, box) {
+            discard all.Edit(key, fn(&rows col.Vec<fieldRow>) void capture(box) {
+                var at = -1
+                rows.Each(fn(index i32, row fieldRow) void capture(box, &at) { if row.box.Id() == box.Id() { at = index } })
+                if at >= 0 { discard rows.RemoveAt(at) }
+            })
+        })
+        self.group.RemoveRow(box)
+    }
+
+    fn eachRow(self, visit fn(fieldRow) void) void {
+        const key = text.Copy(self.key)
+        fieldRows.With(fn(all col.Map<col.Vec<fieldRow>>) void capture(key, visit) {
+            discard all.Visit(key, fn(rows col.Vec<fieldRow>) void capture(visit) {
+                rows.Each(fn(index i32, row fieldRow) void capture(visit) {
+                    discard index
+                    visit(row)
+                })
+            })
+        })
+    }
+
+    /// The kinds of the rows, kept when the window moves.
+    fn SaveKinds(self) texts.List {
+        var kinds = texts.NewList()
+        const fallback = text.Copy(self.defaultKind)
+        self.eachRow(fn(row fieldRow) void capture(fallback, &kinds) { kinds.Append(rowKind(row, fallback)) })
+        kinds
+    }
+
+    /// Replaces the rows with empty ones of the given kinds.
+    fn RestoreKinds(self, kinds texts.List) void {
+        var boxes = col.NewVec<sit.Box>()
+        self.eachRow(fn(row fieldRow) void capture(&boxes) { boxes.Push(row.box) })
+        const list = self.Handle()
+        boxes.Each(fn(index i32, box sit.Box) void capture(list) {
+            discard index
+            list.dropRow(box)
+        })
+        var index = 0
+        while index < kinds.Len() {
+            discard self.AddField(contacts.NewField(kinds.At(index), ""))
+            index += 1
+        }
+    }
+
+    /// Reads the rows that hold something.
+    fn Collect(self) col.Vec<contacts.Field> {
+        var fields = col.NewVec<contacts.Field>()
+        const fallback = text.Copy(self.defaultKind)
+        self.eachRow(fn(row fieldRow) void capture(fallback, &fields) {
+            const value = texts.Trim(row.entry.GetText())
+            if value == "" return
+            fields.Push(contacts.NewField(rowKind(row, fallback), value))
+        })
+        fields
+    }
+}
+
+fn rowKind(row fieldRow, fallback String) String {
+    match row.kind {
+        Some(menu): ChosenKind(menu)
+        None: text.Copy(fallback)
+    }
+}
+
+/// Makes a list with a title and the button that adds a row.
+fn NewFieldList(title String, placeholder String, purpose sit.InputPurpose, withKind bool, defaultKind String) FieldList {
+    const root = sit.NewBox(.Vertical, 6)
+    const group = sinty.NewPreferencesGroup(title)
+    root.Append(group.Root)
+    const key = sinty.WidgetKey(root)
+    fieldRows.Edit(fn(&all col.Map<col.Vec<fieldRow>>) void capture(key) { all.Set(key, col.NewVec<fieldRow>()) })
+    const list = FieldList {
+        Root = root group = group key = text.Copy(key) placeholder = text.Copy(placeholder) purpose = purpose
+        withKind = withKind defaultKind = text.Copy(defaultKind)
+    }
+    const add = sit.NewButtonWithLabel(i18n.Fill1(i18n.Tr("Add %s"), title))
+    add.AddCssClass("contacts-add-field")
+    add.SetHalign(.Start)
+    const target = list.Handle()
+    discard add.OnClicked(fn() void capture($target) {
+        const entry = target.AddField(contacts.NewField(target.defaultKind, ""))
+        discard entry.GrabFocus()
+    })
+    root.Append(add)
+    discard root.OnDestroy(fn() void capture($key) {
+        fieldRows.Edit(fn(&all col.Map<col.Vec<fieldRow>>) void capture(key) { discard all.Remove(key) })
+    })
+    list
+}

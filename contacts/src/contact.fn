@@ -1,0 +1,228 @@
+package contacts
+
+import sinty.collections as col
+import sit.gio as gio
+import std.bytes
+import std.text
+import texts
+
+/// A phone number, email address or link with its kind.
+struct Field implements col.Cloner<Field> {
+    Kind String
+    Value String
+
+    fn Clone(self) Field { Field { Kind = text.Copy(self.Kind) Value = text.Copy(self.Value) } }
+}
+
+/// Makes a field.
+fn NewField(kind String, value String) Field { Field { Kind = text.Copy(kind) Value = text.Copy(value) } }
+
+/// A postal address.
+struct PostalAddress implements col.Cloner<PostalAddress> {
+    Kind String
+    Street String
+    City String
+    Region String
+    Postal String
+    Country String
+
+    fn Clone(self) PostalAddress {
+        PostalAddress {
+            Kind = text.Copy(self.Kind) Street = text.Copy(self.Street) City = text.Copy(self.City)
+            Region = text.Copy(self.Region) Postal = text.Copy(self.Postal) Country = text.Copy(self.Country)
+        }
+    }
+
+    /// Tells whether every part is blank.
+    fn IsEmpty(self) bool { texts.Trim(self.Street + self.City + self.Region + self.Postal + self.Country) == "" }
+
+    /// Lays the address out over lines.
+    fn Format(self) String {
+        var lines = texts.NewList()
+        if self.Street != "" { lines.Append(text.Copy(self.Street)) }
+        var town = texts.NewList()
+        town.Append(text.Copy(self.Postal))
+        town.Append(text.Copy(self.City))
+        var line = joinWords(town, " ")
+        if self.Region != "" { line = if line != "" { line + ", " + self.Region } else { text.Copy(self.Region) } }
+        if line != "" { lines.Append($line) }
+        if self.Country != "" { lines.Append(text.Copy(self.Country)) }
+        texts.Join(lines, "\n")
+    }
+}
+
+/// Makes an empty home address.
+fn NewPostalAddress() PostalAddress {
+    PostalAddress { Kind = "home" Street = "" City = "" Region = "" Postal = "" Country = "" }
+}
+
+fn wordsOf(first String, second String, third String) texts.List {
+    var list = texts.NewList()
+    list.Append(text.Copy(first))
+    list.Append(text.Copy(second))
+    list.Append(text.Copy(third))
+    list
+}
+
+fn stripList(items texts.List) texts.List {
+    var kept = texts.NewList()
+    var index = 0
+    while index < items.Len() {
+        const word = texts.Trim(items.At(index))
+        index += 1
+        if word != "" { kept.Append($word) }
+    }
+    kept
+}
+
+fn joinWords(items texts.List, separator String) String { texts.Join(stripList(items), separator) }
+
+/// One person or organization of an address book.
+struct Contact implements col.Cloner<Contact> {
+    Uid String
+    Formatted String
+    Given String
+    Family String
+    Additional String
+    Prefix String
+    Suffix String
+    Nickname String
+    Org String
+    Title String
+    Note String
+    Birthday String
+    /// Picture as Base64 text, empty when there is none.
+    Photo String
+    PhotoType String
+    Favorite bool
+    Phones col.Vec<Field>
+    Emails col.Vec<Field>
+    Urls col.Vec<Field>
+    Addresses col.Vec<PostalAddress>
+    Categories texts.List
+    /// Properties this app does not edit, kept as they were.
+    Extra texts.List
+    /// Identifier of the address book the contact belongs to.
+    SourceId String
+    /// File name or item identifier inside the book.
+    Href String
+    Etag String
+
+    fn Clone(self) Contact {
+        Contact {
+            Uid = text.Copy(self.Uid) Formatted = text.Copy(self.Formatted) Given = text.Copy(self.Given)
+            Family = text.Copy(self.Family) Additional = text.Copy(self.Additional) Prefix = text.Copy(self.Prefix)
+            Suffix = text.Copy(self.Suffix) Nickname = text.Copy(self.Nickname) Org = text.Copy(self.Org)
+            Title = text.Copy(self.Title) Note = text.Copy(self.Note) Birthday = text.Copy(self.Birthday)
+            Photo = text.Copy(self.Photo) PhotoType = text.Copy(self.PhotoType) Favorite = self.Favorite
+            Phones = col.CloneVec(self.Phones) Emails = col.CloneVec(self.Emails) Urls = col.CloneVec(self.Urls)
+            Addresses = col.CloneVec(self.Addresses) Categories = copyList(self.Categories) Extra = copyList(self.Extra)
+            SourceId = text.Copy(self.SourceId) Href = text.Copy(self.Href) Etag = text.Copy(self.Etag)
+        }
+    }
+
+    /// The name to show, falling back to the nickname, organization, address or number.
+    fn DisplayName(self) String {
+        if texts.Trim(self.Formatted) != "" return texts.Trim(self.Formatted)
+        var names = wordsOf(self.Prefix, self.Given, self.Additional)
+        names.Append(text.Copy(self.Family))
+        names.Append(text.Copy(self.Suffix))
+        const name = joinWords(names, " ")
+        if name != "" return name
+        if self.Nickname != "" return text.Copy(self.Nickname)
+        if self.Org != "" return text.Copy(self.Org)
+        if self.Emails.Len() > 0 return text.Copy(col.At(self.Emails, 0).Value)
+        if self.Phones.Len() > 0 return text.Copy(col.At(self.Phones, 0).Value)
+        ""
+    }
+
+    /// The text contacts are ordered by.
+    fn SortKey(self) String {
+        const key = if self.Family != "" { self.Family + " " + self.Given } else { self.DisplayName() }
+        gio.Utf8NormalizeNfkd(gio.Utf8Casefold(key))
+    }
+
+    /// One or two capital letters for the avatar.
+    fn Initials(self) String {
+        const shown = self.DisplayName()
+        const first = texts.Trim(if self.Given != "" { text.Copy(self.Given) } else { text.Copy(shown) })
+        const last = texts.Trim(self.Family)
+        var letters = ""
+        if first != "" { letters += capital(first) }
+        if last != "" return letters + capital(last)
+        const words = texts.Split(texts.Trim(shown), 32)
+        if words.Len() > 1 && words.At(words.Len() - 1) != "" { letters += capital(words.At(words.Len() - 1)) }
+        letters
+    }
+
+    /// Tells whether a search text matches the names, numbers, addresses or note.
+    fn Matches(self, query String) bool {
+        const wanted = gio.Utf8Casefold(texts.Trim(query))
+        if wanted == "" return true
+        if holds(self.DisplayName(), wanted) || holds(self.Nickname, wanted) || holds(self.Org, wanted) return true
+        const digits = onlyDigits(wanted)
+        var index = 0
+        while index < self.Phones.Len() {
+            const number = text.Copy(col.At(self.Phones, index).Value)
+            index += 1
+            if holds(number, wanted) return true
+            if text.ByteLen(digits) >= 3 && text.Contains(onlyDigits(number), digits) return true
+        }
+        index = 0
+        while index < self.Emails.Len() {
+            if holds(col.At(self.Emails, index).Value, wanted) return true
+            index += 1
+        }
+        index = 0
+        while index < self.Addresses.Len() {
+            if holds(col.At(self.Addresses, index).Format(), wanted) return true
+            index += 1
+        }
+        holds(self.Note, wanted)
+    }
+
+    /// Tells whether there is nothing worth saving.
+    fn IsEmpty(self) bool { self.DisplayName() == "" && self.Photo == "" && self.Note == "" }
+
+    /// The picture, or empty bytes.
+    fn PhotoBytes(self) own bytes.Bytes { gio.Base64Decode(self.Photo) }
+}
+
+/// Makes a contact with nothing filled in.
+fn NewContact() Contact {
+    Contact {
+        Uid = "" Formatted = "" Given = "" Family = "" Additional = "" Prefix = "" Suffix = "" Nickname = "" Org = ""
+        Title = "" Note = "" Birthday = "" Photo = "" PhotoType = "jpeg" Favorite = false
+        Phones = col.NewVec<Field>() Emails = col.NewVec<Field>() Urls = col.NewVec<Field>()
+        Addresses = col.NewVec<PostalAddress>() Categories = texts.NewList() Extra = texts.NewList()
+        SourceId = "" Href = "" Etag = ""
+    }
+}
+
+fn copyList(items texts.List) texts.List {
+    var list = texts.NewList()
+    var index = 0
+    while index < items.Len() {
+        list.Append(items.At(index))
+        index += 1
+    }
+    list
+}
+
+fn capital(word String) String {
+    const rune = texts.RuneAt(word, 0)
+    gio.Utf8Strup(texts.Slice(word, 0, rune.Width))
+}
+
+fn holds(value String, wanted String) bool { text.Contains(gio.Utf8Casefold(value), wanted) }
+
+fn onlyDigits(value String) String {
+    var digits = ""
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const code = texts.ByteAt(value, index)
+        if code >= 48 && code <= 57 { digits += texts.Slice(value, index, index + 1) }
+        index += 1
+    }
+    digits
+}

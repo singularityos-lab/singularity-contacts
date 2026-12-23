@@ -1,0 +1,40 @@
+package main
+
+import sinty.imaging as imaging
+import sinty.numeric as num
+import sit
+import sinty
+
+/// Cuts the middle square of a picture, scales it to 256 pixels at most and returns it as a JPEG in Base64.
+fn SquarePhoto(path String) Option<String> {
+    const texture = sit.NewTextureFromFilename(path) else { return .None }
+    const pixels = texture.Download(.R8G8B8A8) else { return .None }
+    const source = num.OctetsOf(pixels.Data) else { return .None }
+    const stride = i32.From(pixels.Stride) else { return .None }
+    const width = texture.GetWidth()
+    const height = texture.GetHeight()
+    const side = if width < height { width } else { height }
+    if side <= 0 return .None
+    const left = (width - side) / 2
+    const top = (height - side) / 2
+    var square = imaging.NewRaster(side, side, 3, 0)
+    var row = 0
+    while row < side {
+        var from = (top + row) * stride + left * 4
+        var to = row * side * 3
+        const end = to + side * 3
+        while to < end {
+            square.Pixels.Set(to, source.At(from))
+            square.Pixels.Set(to + 1, source.At(from + 1))
+            square.Pixels.Set(to + 2, source.At(from + 2))
+            from += 4
+            to += 3
+        }
+        row += 1
+    }
+    const size = if side < 256 { side } else { 256 }
+    const scaled = square.Scaled(size, size) else { return .None }
+    const data = imaging.EncodeJpeg(scaled, 88) else { return .None }
+    const file = data.ToBytes() else { return .None }
+    .Some(sinty.Base64EncodeBytes(file))
+}

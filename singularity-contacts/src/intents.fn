@@ -1,0 +1,358 @@
+package main
+
+import contacts
+import sinty
+import sinty.collections as col
+import sinty.json
+import sit.gio as gio
+import std.text
+import texts
+
+struct intentProblem {
+    failure sinty.IntentFailure
+    message String
+}
+
+fn failed(failure sinty.IntentFailure, message String) intentProblem { intentProblem { failure = failure message = text.Copy(message) } }
+
+fn fieldSchema() String {
+    "\"given\":{\"type\":\"string\"},\"family\":{\"type\":\"string\"},\"nickname\":{\"type\":\"string\"},\"organization\":{\"type\":\"string\"}," +
+        "\"title\":{\"type\":\"string\"},\"birthday\":{\"type\":\"string\"},\"note\":{\"type\":\"string\"},\"favorite\":{\"type\":\"boolean\"}," +
+        "\"phones\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"emails\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}"
+}
+
+fn wordOf(&arguments json.Members, key String) String { texts.Trim(rawText(&arguments, key)) }
+
+fn rawText(&arguments json.Members, key String) String {
+    const value = arguments.Take(key) else { return "" }
+    const found = json.TextOf(value) else { return "" }
+    found
+}
+
+fn wordsOfArray(&arguments json.Members, key String) texts.List {
+    var words = texts.NewList()
+    const value = arguments.Take(key) else { return words }
+    match $value {
+        Array(found): {
+            var list = $found
+            while true {
+                const item = list.PopFront() else { break }
+                const written = json.TextOf(item) else { continue }
+                const word = texts.Trim(written)
+                if word != "" { words.Append(word) }
+            }
+        }
+        _: {}
+    }
+    words
+}
+
+fn writeFields(&out json.Writer, name String, fields col.Vec<contacts.Field>) void {
+    out.SetMemberName(name)
+    out.BeginArray()
+    var index = 0
+    while index < fields.Len() {
+        const field = col.At(fields, index)
+        index += 1
+        out.BeginObject()
+        writeText(&out, "kind", field.Kind)
+        writeText(&out, "value", field.Value)
+        out.EndObject()
+    }
+    out.EndArray()
+}
+
+fn writeText(&out json.Writer, name String, value String) void {
+    out.SetMemberName(name)
+    out.AddStringValue(value)
+}
+
+fn writeFilled(&out json.Writer, name String, value String) void { if value != "" { writeText(&out, name, value) } }
+
+fn writeContact(&out json.Writer, contact contacts.Contact, full bool) void {
+    out.BeginObject()
+    writeText(&out, "id", contact.Uid)
+    writeText(&out, "name", contact.DisplayName())
+    const book = match BookOf(contact.SourceId) {
+        Some(found): found.FullName()
+        None: text.Copy(contact.SourceId)
+    }
+    writeText(&out, "book", book)
+    writeFilled(&out, "organization", contact.Org)
+    writeFilled(&out, "title", contact.Title)
+    writeFilled(&out, "birthday", contact.Birthday)
+    if contact.Favorite {
+        out.SetMemberName("favorite")
+        out.AddBooleanValue(true)
+    }
+    writeFields(&out, "phones", contact.Phones)
+    writeFields(&out, "emails", contact.Emails)
+    if full { writeRest(&out, contact) }
+    out.EndObject()
+}
+
+fn writeRest(&out json.Writer, contact contacts.Contact) void {
+    writeFilled(&out, "given", contact.Given)
+    writeFilled(&out, "family", contact.Family)
+    writeFilled(&out, "nickname", contact.Nickname)
+    writeFields(&out, "urls", contact.Urls)
+    out.SetMemberName("addresses")
+    out.BeginArray()
+    var index = 0
+    while index < contact.Addresses.Len() {
+        const address = col.At(contact.Addresses, index)
+        index += 1
+        out.BeginObject()
+        writeText(&out, "kind", address.Kind)
+        writeText(&out, "text", address.Format())
+        out.EndObject()
+    }
+    out.EndArray()
+    writeFilled(&out, "note", contact.Note)
+    out.SetMemberName("has_photo")
+    out.AddBooleanValue(contact.Photo != "")
+}
+
+fn contactText(contact contacts.Contact, full bool) String {
+    var out = json.NewWriter(false)
+    writeContact(&out, contact, full)
+    out.Text()
+}
+
+fn findContact(id String) Result<contacts.Contact, intentProblem> {
+    if id == "" return .Err(failed(.InvalidArgument, "give the contact id"))
+    const all = AllContacts()
+    const folded = gio.Utf8Casefold(id)
+    var named = -1
+    var twice = false
+    var index = 0
+    while index < all.Len() {
+        const contact = col.At(all, index)
+        if contact.Uid == id return .Ok(contact)
+        if gio.Utf8Casefold(contact.DisplayName()) == folded {
+            if named >= 0 { twice = true }
+            named = index
+        }
+        index += 1
+    }
+    if twice return .Err(failed(.InvalidArgument, "more than one contact is called " + id + ": use the id"))
+    if named < 0 return .Err(failed(.NotFound, "no contact " + id + "; find it with contacts_search"))
+    .Ok(col.At(all, named))
+}
+
+fn applyArguments(&contact contacts.Contact, &arguments json.Members) void {
+    const renamed = arguments.Has("given") || arguments.Has("family")
+    if arguments.Has("given") { contact.Given = wordOf(&arguments, "given") }
+    if arguments.Has("family") { contact.Family = wordOf(&arguments, "family") }
+    if arguments.Has("nickname") { contact.Nickname = wordOf(&arguments, "nickname") }
+    if arguments.Has("organization") { contact.Org = wordOf(&arguments, "organization") }
+    if arguments.Has("title") { contact.Title = wordOf(&arguments, "title") }
+    if arguments.Has("birthday") { contact.Birthday = contacts.NormalizeDate(wordOf(&arguments, "birthday")) }
+    if arguments.Has("note") { contact.Note = rawText(&arguments, "note") }
+    if arguments.Has("favorite") { contact.Favorite = arguments.BoolOr("favorite", false) }
+    if renamed { contact.Formatted = "" }
+    if arguments.Has("phones") { contact.Phones = namedFields("cell", wordsOfArray(&arguments, "phones")) }
+    if arguments.Has("emails") { contact.Emails = namedFields("home", wordsOfArray(&arguments, "emails")) }
+}
+
+fn namedFields(kind String, words texts.List) col.Vec<contacts.Field> {
+    var fields = col.NewVec<contacts.Field>()
+    var index = 0
+    while index < words.Len() {
+        fields.Push(contacts.NewField(kind, words.At(index)))
+        index += 1
+    }
+    fields
+}
+
+fn writableBook(id String, message String) Result<AddressBook, intentProblem> {
+    const book = BookOf(id) else { return .Err(failed(.PermissionDenied, message)) }
+    if book.ReadOnly return .Err(failed(.PermissionDenied, message))
+    .Ok(book)
+}
+
+fn listBooks() String {
+    var out = json.NewWriter(false)
+    out.BeginArray()
+    const books = Books()
+    var index = 0
+    while index < books.Len() {
+        const book = col.At(books, index)
+        index += 1
+        out.BeginObject()
+        writeText(&out, "id", book.Id)
+        writeText(&out, "name", book.FullName())
+        out.SetMemberName("read_only")
+        out.AddBooleanValue(book.ReadOnly)
+        out.SetMemberName("contacts")
+        out.AddIntValue(i64.From(BookSize(book.Id)))
+        writeFilled(&out, "status", book.Status)
+        out.EndObject()
+    }
+    out.EndArray()
+    out.Text()
+}
+
+fn searchBooks(&arguments json.Members) Result<String, intentProblem> {
+    const query = wordOf(&arguments, "query")
+    var limit i64 = 20
+    if arguments.Has("limit") {
+        const asked = arguments.Take("limit") else { return .Ok("") }
+        limit = json.IntOf(asked)
+        if limit < 1 { limit = 1 }
+        if limit > 200 { limit = 200 }
+    }
+    const favorites = arguments.BoolOr("favorites", false)
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    out.SetMemberName("contacts")
+    out.BeginArray()
+    const all = AllContacts()
+    var total i64 = 0
+    var index = 0
+    while index < all.Len() {
+        const contact = col.At(all, index)
+        index += 1
+        if favorites && !contact.Favorite { continue }
+        if !contact.Matches(query) { continue }
+        if total < limit { writeContact(&out, contact, false) }
+        total += 1
+    }
+    out.EndArray()
+    out.SetMemberName("total")
+    out.AddIntValue(total)
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn getOne(&arguments json.Members) Result<String, intentProblem> {
+    const contact = findContact(wordOf(&arguments, "id")) else problem { return .Err($problem) }
+    .Ok(contactText(contact, true))
+}
+
+fn addOne(&arguments json.Members) Result<String, intentProblem> {
+    const asked = wordOf(&arguments, "book")
+    const id = if asked != "" { text.Copy(asked) } else { "local" }
+    const book = BookOf(id) else { return .Err(failed(.NotFound, "no address book " + id)) }
+    if book.ReadOnly return .Err(failed(.PermissionDenied, book.FullName() + " is read only"))
+    const card = rawText(&arguments, "vcard")
+    var contact = contacts.NewContact()
+    if texts.Trim(card) != "" {
+        contact = contacts.VCardParseOne(card)
+        contact.Href = ""
+        contact.Etag = ""
+    }
+    applyArguments(&contact, &arguments)
+    if contact.IsEmpty() return .Err(failed(.InvalidArgument, "give at least a name, a phone or an email"))
+    if contact.Uid != "" && uidKnown(contact.Uid) return .Err(failed(.Failed, "a contact with id " + contact.Uid + " already exists"))
+    const saved = SaveContact(id, contact) else problem { return .Err(failed(.Failed, problem)) }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    out.SetMemberName("contact")
+    writeContact(&out, saved, true)
+    writeText(&out, "undo", "contacts_delete with id " + saved.Uid)
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn uidKnown(uid String) bool {
+    var known = false
+    AllContacts().Each(fn(index i32, contact contacts.Contact) void capture(uid, &known) {
+        discard index
+        if text.Equal(contact.Uid, uid) { known = true }
+    })
+    known
+}
+
+fn updateOne(&arguments json.Members) Result<String, intentProblem> {
+    const original = findContact(wordOf(&arguments, "id")) else problem { return .Err($problem) }
+    const book = writableBook(original.SourceId, "this contact cannot be changed") else problem { return .Err($problem) }
+    const before = contacts.VCardSerialize(original, true)
+    var contact = original.Clone()
+    applyArguments(&contact, &arguments)
+    if contact.IsEmpty() return .Err(failed(.InvalidArgument, "the contact would be empty"))
+    const saved = SaveContact(book.Id, contact) else problem { return .Err(failed(.Failed, problem)) }
+    const after = findContact(saved.Uid) else problem { return .Err($problem) }
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    out.SetMemberName("contact")
+    writeContact(&out, after, true)
+    writeText(&out, "previous_vcard", before)
+    writeText(&out, "undo", "contacts_restore with id " + saved.Uid + " and previous_vcard")
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn restoreOne(&arguments json.Members) Result<String, intentProblem> {
+    const original = findContact(wordOf(&arguments, "id")) else problem { return .Err($problem) }
+    const book = writableBook(original.SourceId, "this contact cannot be changed") else problem { return .Err($problem) }
+    var contact = contacts.VCardParseOne(wordOf(&arguments, "vcard"))
+    if contact.Uid != original.Uid return .Err(failed(.InvalidArgument, "the vCard belongs to another contact"))
+    contact.SourceId = text.Copy(original.SourceId)
+    contact.Href = text.Copy(original.Href)
+    contact.Etag = text.Copy(original.Etag)
+    const saved = SaveContact(book.Id, contact) else problem { return .Err(failed(.Failed, problem)) }
+    const after = findContact(saved.Uid) else problem { return .Err($problem) }
+    .Ok(contactText(after, true))
+}
+
+fn deleteOne(&arguments json.Members) Result<String, intentProblem> {
+    const contact = findContact(wordOf(&arguments, "id")) else problem { return .Err($problem) }
+    const book = writableBook(contact.SourceId, "this contact cannot be deleted") else problem { return .Err($problem) }
+    const card = contacts.VCardSerialize(contact, true)
+    match RemoveContact(book.Id, contact) {
+        Ok: {}
+        Err(problem): { return .Err(failed(.Failed, problem)) }
+    }
+    if ContactByKey(ContactKey(contact)).IsSome() return .Err(failed(.Failed, "the contact is still there"))
+    var out = json.NewWriter(false)
+    out.BeginObject()
+    writeText(&out, "deleted", contact.DisplayName())
+    writeText(&out, "book", book.Id)
+    writeText(&out, "vcard", card)
+    writeText(&out, "undo", "contacts_add with book " + book.Id + " and this vcard")
+    out.EndObject()
+    .Ok(out.Text())
+}
+
+fn answerWhenReady(host sinty.AppHost, call sinty.AgentCall, work fn(&json.Members) Result<String, intentProblem>) void {
+    const waiting = sinty.KeepAgentCall(call)
+    host.Hold()
+    WhenReady(5000, fn() void capture(host, $waiting, work) {
+        var arguments = json.MembersOf(sinty.AgentArguments(waiting))
+        match work(&arguments) {
+            Ok(reply): sinty.ReplyIntent(waiting, reply)
+            Err(problem): sinty.FailIntent(waiting, problem.failure, problem.message)
+        }
+        host.Release()
+    })
+}
+
+fn addReadyIntent(
+    host sinty.AppHost, name String, description String, schema String, risk sinty.IntentRisk,
+    $work fn(&json.Members) Result<String, intentProblem>
+) void {
+    host.AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture(host, $work) { answerWhenReady(host, call, work) })
+}
+
+/// Adds what other programs can ask Contacts to do.
+fn InstallIntents(host sinty.AppHost) void {
+    host.AddIntent("contacts_books", "List the address books: this computer and every account that syncs contacts.",
+        "{\"type\":\"object\",\"properties\":{}}", .Read, fn(call sinty.AgentCall) void { sinty.ReplyIntent(call, listBooks()) })
+    addReadyIntent(host, "contacts_search",
+        "Find contacts by name, organization, phone digits, email, address or note. An empty query lists everyone.",
+        "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"favorites\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"}}}",
+        .Read, searchBooks)
+    addReadyIntent(host, "contacts_get", "Every detail of one contact, by id or exact name.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Read, getOne)
+    addReadyIntent(host, "contacts_add",
+        "Create a contact in an address book (this computer unless book is given). A vcard brings back a deleted contact.",
+        "{\"type\":\"object\",\"properties\":{" + fieldSchema() + ",\"book\":{\"type\":\"string\"},\"vcard\":{\"type\":\"string\"}}}", .Undoable, addOne)
+    addReadyIntent(host, "contacts_update", "Change fields of a contact. phones and emails replace the whole list.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}," + fieldSchema() + "},\"required\":[\"id\"]}", .Undoable, updateOne)
+    addReadyIntent(host, "contacts_restore", "Put a contact back as it was, from the previous_vcard a contacts_update returned.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"vcard\":{\"type\":\"string\"}},\"required\":[\"id\",\"vcard\"]}",
+        .Undoable, restoreOne)
+    addReadyIntent(host, "contacts_delete", "Delete a contact. The answer carries its vCard so contacts_add can bring it back.",
+        "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}", .Undoable, deleteOne)
+}
