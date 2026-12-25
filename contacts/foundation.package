@@ -8,4 +8,4 @@ source src
 test_source tests
 dependency texts ^0.1.15 registry foundation
 dependency sinty.collections ^0.1.1 registry foundation
-dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency sit.gio ^1.0.0 registry foundation
