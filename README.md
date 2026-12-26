@@ -2,9 +2,9 @@
 
 > [!IMPORTANT]
 > Report bugs and request features in the
-> [Singularity Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
+> [Sinty Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
 
-Contacts for the [Singularity Desktop Environment](https://github.com/singularityos-lab): the people you know.
+Contacts for the [Sinty Desktop Environment](https://github.com/singularityos-lab): the people you know.
 
 ## Requirements
 
