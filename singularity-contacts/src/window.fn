@@ -229,7 +229,7 @@ struct ContactsWindow {
     }
 
     fn rebuildSidebar(self, all col.Vec<contacts.Contact>) void {
-        sinty.ClearBox(self.sidebar)
+        sinty.DropChildren(self.sidebar)
         self.change(fn(&state windowState) void { state.sources.Clear() })
         var favorites = 0
         all.Each(fn(index i32, contact contacts.Contact) void capture(&favorites) {
