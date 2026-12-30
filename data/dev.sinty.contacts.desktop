@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=Contacts
+Name[es]=Contactos
+Name[it]=Contatti
 Comment=The people you know
+Comment[es]=Las personas que conoces
+Comment[it]=Le persone che conosci
 Exec=singularity-contacts %U
 Icon=dev.sinty.contacts
 Terminal=false
@@ -9,9 +13,13 @@ Categories=Office;ContactManagement;
 X-Sinty-FormFactors=desktop;tablet;phone
 MimeType=text/vcard;text/x-vcard;
 Keywords=contacts;address;book;people;phone;email;vcard;
+Keywords[es]=contactos;libreta;direcciones;personas;teléfono;correo;vcard;
+Keywords[it]=contatti;rubrica;indirizzi;persone;telefono;email;vcard;
 StartupWMClass=dev.sinty.contacts
 Actions=new-contact;
 
 [Desktop Action new-contact]
 Name=New Contact
+Name[es]=Nuevo contacto
+Name[it]=Nuovo contatto
 Exec=singularity-contacts --new-contact

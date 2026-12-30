@@ -1,0 +1,423 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-contacts\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d contact imported"
+msgid_plural "%d contacts imported"
+msgstr[0] "%d contatto importato"
+msgstr[1] "%d contatti importati"
+
+#, c-format
+msgid "%s (%d years)"
+msgstr "%s (%d anni)"
+
+#, c-format
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#, c-format
+msgid "Add %s"
+msgstr "Aggiungi %s"
+
+msgid "Add Address"
+msgstr "Aggiungi indirizzo"
+
+msgid "Add Online Account"
+msgstr "Aggiungi account online"
+
+msgid "Add someone by hand"
+msgstr "Aggiungi qualcuno a mano"
+
+msgid "Add to Favorites"
+msgstr "Aggiungi ai preferiti"
+
+msgid "Address"
+msgstr "Indirizzo"
+
+msgid "Address Books"
+msgstr "Rubriche"
+
+msgid "All Contacts"
+msgstr "Tutti i contatti"
+
+msgid "Birthday"
+msgstr "Compleanno"
+
+msgid "Birthday, for example 1990-05-21"
+msgstr "Compleanno, per esempio 1990-05-21"
+
+msgid "Call"
+msgstr "Chiama"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Change Photo"
+msgstr "Cambia foto"
+
+msgid "Choose Picture…"
+msgstr "Scegli immagine…"
+
+msgid "Choose a Picture"
+msgstr "Scegli un'immagine"
+
+msgid "City"
+msgstr "Città"
+
+msgid "Clear Search"
+msgstr "Cancella ricerca"
+
+msgid "Close Window"
+msgstr "Chiudi finestra"
+
+msgid "Company"
+msgstr "Azienda"
+
+msgid "Contact"
+msgstr "Contatto"
+
+msgid "Contacts"
+msgstr "Contatti"
+
+msgid "Contacts from a vCard file"
+msgstr "Contatti da un file vCard"
+
+msgid "Copy"
+msgstr "Copia"
+
+msgid "Copy Email Address"
+msgstr "Copia indirizzo email"
+
+msgid "Copy Phone Number"
+msgstr "Copia numero di telefono"
+
+msgid "Copy as Text"
+msgstr "Copia come testo"
+
+msgid "Could Not Delete the Contact"
+msgstr "Impossibile eliminare il contatto"
+
+msgid "Could Not Import"
+msgstr "Importazione non riuscita"
+
+msgid "Could Not Move the Contact"
+msgstr "Impossibile spostare il contatto"
+
+msgid "Could Not Save"
+msgstr "Impossibile salvare"
+
+msgid "Could Not Save the Contact"
+msgstr "Impossibile salvare il contatto"
+
+#, c-format
+msgid "Could not sync: %s"
+msgstr "Sincronizzazione non riuscita: %s"
+
+msgid "Country"
+msgstr "Paese"
+
+msgid "Delete"
+msgstr "Elimina"
+
+#, c-format
+msgid "Delete %s?"
+msgstr "Eliminare %s?"
+
+msgid "Delete Contact…"
+msgstr "Elimina contatto…"
+
+msgid "Done"
+msgstr "Fatto"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Edit Contact"
+msgstr "Modifica contatto"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Export All…"
+msgstr "Esporta tutti…"
+
+msgid "Favorite"
+msgstr "Preferito"
+
+msgid "Favorite Contacts"
+msgstr "Contatti preferiti"
+
+msgid "Favorites"
+msgstr "Preferiti"
+
+msgid "Fax"
+msgstr "Fax"
+
+msgid "File"
+msgstr "File"
+
+msgid "Find"
+msgstr "Trova"
+
+msgid "Find someone by name, email or phone"
+msgstr "Trova qualcuno per nome, email o telefono"
+
+msgid "First Name"
+msgstr "Nome"
+
+#, c-format
+msgid "From %s, %s"
+msgstr "Da %s, %s"
+
+msgid "Home"
+msgstr "Home"
+
+msgid "Images"
+msgstr "Immagini"
+
+msgid "Import"
+msgstr "Importa"
+
+msgid "Import Contacts"
+msgstr "Importa contatti"
+
+msgid "Import…"
+msgstr "Importa…"
+
+msgid "Invite More People…"
+msgstr "Invita altre persone…"
+
+msgid "Job Title"
+msgstr "Qualifica"
+
+msgid "Last Name"
+msgstr "Cognome"
+
+msgid "Leave Shared Address Book"
+msgstr "Lascia rubrica condivisa"
+
+msgid "Main"
+msgstr "Principale"
+
+msgid "Mark people you contact often with the star"
+msgstr "Segna con la stella chi contatti spesso"
+
+msgid "Message"
+msgstr "Messaggio"
+
+msgid "Mobile"
+msgstr "Cellulare"
+
+msgid "More"
+msgstr "Altro"
+
+msgid "Move To"
+msgstr "Sposta in"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "New Contact"
+msgstr "Nuovo contatto"
+
+msgid "New Contact (Ctrl+N)"
+msgstr "Nuovo contatto (Ctrl+N)"
+
+msgid "Nickname"
+msgstr "Soprannome"
+
+msgid "No Contact Selected"
+msgstr "Nessun contatto selezionato"
+
+msgid "No Contacts Found"
+msgstr "Nessun contatto trovato"
+
+msgid "No Subject"
+msgstr "Nessun oggetto"
+
+msgid "No contacts here yet"
+msgstr "Ancora nessun contatto"
+
+msgid "No contacts match your search."
+msgstr "Nessun contatto corrisponde alla ricerca."
+
+msgid "Notes"
+msgstr "Note"
+
+msgid "Number"
+msgstr "Numero"
+
+msgid "Offline, changes will sync later"
+msgstr "Offline, le modifiche si sincronizzeranno più tardi"
+
+msgid "On This Computer"
+msgstr "Su questo computer"
+
+msgid "Online Accounts"
+msgstr "Account online"
+
+msgid "Only the owner can change this address book"
+msgstr "Solo il proprietario può modificare questa rubrica"
+
+msgid "Open"
+msgstr "Apri"
+
+msgid "Other"
+msgstr "Altro"
+
+msgid "Pager"
+msgstr "Cercapersone"
+
+msgid "Phone"
+msgstr "Telefono"
+
+msgid "Pick someone from the list to see their details"
+msgstr "Scegli una persona dall'elenco per vederne i dettagli"
+
+msgid "Pick someone to mark as a favorite"
+msgstr "Scegli qualcuno da segnare come preferito"
+
+msgid "Postal Code"
+msgstr "CAP"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "Recent Mail"
+msgstr "Email recenti"
+
+msgid "Refresh Online Contacts"
+msgstr "Aggiorna contatti online"
+
+msgid "Region"
+msgstr "Regione"
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Remove Picture"
+msgstr "Rimuovi immagine"
+
+msgid "Remove from Favorites"
+msgstr "Rimuovi dai preferiti"
+
+msgid "Save Contact as vCard…"
+msgstr "Salva contatto come vCard…"
+
+msgid "Save Contacts"
+msgstr "Salva contatti"
+
+msgid "Save In"
+msgstr "Salva in"
+
+msgid "Save as vCard…"
+msgstr "Salva come vCard…"
+
+#, c-format
+msgid "Saved in %s"
+msgstr "Salvato in %s"
+
+msgid "Search"
+msgstr "Cerca"
+
+msgid "Search Contacts"
+msgstr "Cerca contatti"
+
+msgid "Send Email"
+msgstr "Invia email"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Settings Are Not Available"
+msgstr "Impostazioni non disponibili"
+
+msgid "Share"
+msgstr "Condividi"
+
+msgid "Share Live to View…"
+msgstr "Condividi dal vivo in sola visione…"
+
+msgid "Share Live…"
+msgstr "Condividi dal vivo…"
+
+#, c-format
+msgid "Shared by %s"
+msgstr "Condiviso da %s"
+
+msgid "Show on Map"
+msgstr "Mostra sulla mappa"
+
+msgid "Show the contacts of Google, Nextcloud and more"
+msgstr "Mostra i contatti di Google, Nextcloud e altri"
+
+msgid "Sign in again in Settings"
+msgstr "Accedi di nuovo in Impostazioni"
+
+msgid "Star people in Contacts to see them here"
+msgstr "Segna le persone con la stella in Contatti per vederle qui"
+
+msgid "Start a new contact"
+msgstr "Crea un nuovo contatto"
+
+msgid "Stop Sharing Live"
+msgstr "Interrompi la condivisione dal vivo"
+
+msgid "Street"
+msgstr "Via"
+
+#, c-format
+msgid "The contact is removed from %s."
+msgstr "Il contatto viene rimosso da %s."
+
+msgid "The contact is still there"
+msgstr "Il contatto è ancora presente"
+
+msgid "The contact was not saved"
+msgstr "Il contatto non è stato salvato"
+
+msgid "The people you know, on this computer and in your online accounts"
+msgstr "Le persone che conosci, su questo computer e nei tuoi account online"
+
+msgid "This address book is read-only."
+msgstr "Questa rubrica è in sola lettura."
+
+msgid "Toggle Sidebar"
+msgstr "Mostra o nascondi la barra laterale"
+
+msgid "Unnamed"
+msgstr "Senza nome"
+
+msgid "Upcoming Together"
+msgstr "Prossimi impegni insieme"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "Website"
+msgstr "Sito web"
+
+msgid "Work"
+msgstr "Lavoro"
+
+msgid "Write an Email"
+msgstr "Scrivi un'email"
+
+#, c-format
+msgid "You wrote, %s"
+msgstr "Hai scritto tu, %s"
+
+msgid "this address book"
+msgstr "questa rubrica"
+
+msgid "this contact"
+msgstr "questo contatto"
+
+msgid "vCard Files"
+msgstr "File vCard"
